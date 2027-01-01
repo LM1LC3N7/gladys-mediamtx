@@ -19,14 +19,16 @@ export class MediamtxError extends Error {
    * @param {'network'|'timeout'|'tls'|'pin'|'size'|'format'|'redirect'|'http'|'aborted'} kind
    * @param {string} message fixed words only: never a password, an address of a
    *   camera nor a text sent by the server
-   * @param {{ status?: number, retryAfter?: number }} details
+   * @param {{ status?: number, retryAfter?: number, missing?: boolean }} details `missing`: MediaMTX
+   *   itself says that it has no settings of this name
    */
-  constructor(kind, message, { status, retryAfter } = {}) {
+  constructor(kind, message, { status, retryAfter, missing = false } = {}) {
     super(message);
     this.name = 'MediamtxError';
     this.kind = kind;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.missing = missing;
   }
 }
 

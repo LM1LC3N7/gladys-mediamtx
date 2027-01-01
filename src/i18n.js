@@ -102,16 +102,16 @@ export const T = {
     ),
     connecting: both('Connecting to MediaMTX...', 'Connexion à MediaMTX...'),
     refused: both(
-      'MediaMTX refused the user name or the password, or this user has no "api" permission: correct it, then save or press "Test the connection" (nothing is tried again until then).',
-      "MediaMTX a refusé l'utilisateur ou le mot de passe, ou cet utilisateur n'a pas la permission « api » : corrigez, puis enregistrez ou appuyez sur « Tester la connexion » (rien n'est réessayé d'ici là).",
+      'MediaMTX refused the user name or the password, this user has no "api" permission, or the authentication server of MediaMTX does not answer: correct it, then save or press "Test the connection" (nothing is tried again until then).',
+      "MediaMTX a refusé l'utilisateur ou le mot de passe, cet utilisateur n'a pas la permission « api », ou le serveur d'authentification de MediaMTX ne répond pas : corrigez, puis enregistrez ou appuyez sur « Tester la connexion » (rien n'est réessayé d'ici là).",
     ),
     needsUser: both(
       'MediaMTX asks for a user: by default its API only answers to its own machine. Create a user with the "api" permission (see the documentation).',
       "MediaMTX demande un utilisateur : par défaut, son API ne répond qu'à sa propre machine. Créez un utilisateur avec la permission « api » (voir la documentation).",
     ),
     paused: both(
-      'The server asked to wait (too many requests): tried again on its own.',
-      "Le serveur a demandé d'attendre (trop de requêtes) : nouvel essai automatique.",
+      'The server asked to wait before the next read: tried again on its own.',
+      "Le serveur a demandé d'attendre avant la prochaine lecture : nouvel essai automatique.",
     ),
     failed: (err) => {
       const r = reasonOf(err);
@@ -120,14 +120,31 @@ export const T = {
         `MediaMTX ne peut pas être lu : ${r.fr}. Nouvel essai automatique.`,
       );
     },
-    ok: ({ version, live, total, hidden }) => {
+    ok: ({ version, live, total, hidden, blind }) => {
       const name = version ? `MediaMTX ${version}` : 'MediaMTX';
       const more = hidden > 0;
       return both(
-        `${name} connected: ${live} live out of ${plural(total, 'stream')}.${more ? ` ${hidden} not offered in the Discovery (too many, or an unusual name).` : ''}`,
-        `${name} connecté : ${live} en direct sur ${total} flux.${more ? ` ${hidden} non proposé(s) dans la Découverte (trop nombreux, ou nom inhabituel).` : ''}`,
+        `${name} connected: ${live} live out of ${plural(total, 'stream')}.${more ? ` ${hidden} not offered in the Discovery (too many, or an unusual name).` : ''}${blind?.en ?? ''}`,
+        `${name} connecté : ${live} en direct sur ${total} flux.${more ? ` ${hidden} non proposé(s) dans la Découverte (trop nombreux, ou nom inhabituel).` : ''}${blind?.fr ?? ''}`,
       );
     },
+  },
+  /** Why a stream without video cannot be told from a stream on standby (after the status). */
+  blind: {
+    off: both(
+      '\nStreams on demand are not recognised (option off): a stream without video is "on standby or cut" and does not start the scene "cut".',
+      '\nLes flux à la demande ne sont pas reconnus (option désactivée) : un flux sans vidéo est « en veille ou coupé » et ne lance pas la scène « coupé ».',
+    ),
+    refused: (status) =>
+      both(
+        `\nThe server refuses to give the settings of the streams (HTTP ${status}), so streams on demand are not recognised: a stream without video is "on standby or cut" and does not start the scene "cut".`,
+        `\nLe serveur refuse de donner les réglages des flux (HTTP ${status}), donc les flux à la demande ne sont pas reconnus : un flux sans vidéo est « en veille ou coupé » et ne lance pas la scène « coupé ».`,
+      ),
+    some: (n) =>
+      both(
+        `\n${n} without video: on standby or cut, not known at the moment.`,
+        `\n${n} sans vidéo : en veille ou coupé(s), pas connu pour le moment.`,
+      ),
   },
   transport: {
     offline: both(
@@ -137,6 +154,14 @@ export const T = {
     removed: both(
       'This path is not in MediaMTX at the moment.',
       "Ce chemin n'est pas dans MediaMTX en ce moment.",
+    ),
+    unsure: both(
+      'No video: on standby or cut, Gladys cannot tell. It does not start the scene "cut".',
+      'Pas de vidéo : en veille ou coupé, Gladys ne peut pas le savoir. La scène « coupé » ne part pas.',
+    ),
+    uncounted: both(
+      '"Streams offline" is not up to date: some streams without video may just be on standby.',
+      "« Streams offline » n'est pas à jour : des flux sans vidéo sont peut-être seulement en veille.",
     ),
     down: both(
       'MediaMTX cannot be read: the values are the last known ones, not the current ones.',
@@ -162,6 +187,7 @@ export const T = {
       [CLASSES.STANDBY]: both('On standby (on demand)', 'En veille (à la demande)'),
       [CLASSES.OFFLINE]: both('Offline', 'Hors ligne'),
       [CLASSES.REMOVED]: both('Not in MediaMTX', 'Absent de MediaMTX'),
+      [CLASSES.UNSURE]: both('On standby or cut', 'En veille ou coupé'),
       [CLASSES.UNKNOWN]: both('Not known', 'Non connu'),
     },
     /** "Live · 2 viewers · 1.2 Mb/s" (40 characters at most). */

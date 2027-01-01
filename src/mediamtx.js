@@ -3,16 +3,25 @@
 // api/openapi.yaml of MediaMTX v1.23.0 and the answers of real servers
 // (1.23.0 and 1.9.3): nothing of MediaMTX is copied.
 //
-// Only what is needed is kept. The settings of the paths hold the addresses
-// of the cameras with their passwords (`rtsp://user:pass@...`): of them, only
-// "on demand or not" leaves this file, and a parse error never quotes them.
+// Only what is needed is kept. The settings of a path may hold the address of
+// the camera with its password (`rtsp://user:pass@...`): of them, only "on
+// demand or not" leaves this file, and a parse error never quotes them.
 // -----------------------------------------------------------------------------
 
-import { CLASSES, LIMITS } from './constants.js';
+import { CLASSES, LIMITS, PATHS } from './constants.js';
 import { MediamtxError, retryAfterOf } from './http.js';
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const count = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** The 404 of MediaMTX for a name without settings, not the one of an unknown route or of a proxy. */
+function saysMissing(body) {
+  try {
+    return JSON.parse(body)?.error === 'path configuration not found';
+  } catch {
+    return false;
+  }
+}
 
 /** The JSON object of an answer, or the MediamtxError it is. */
 export function parseAnswer({ status, headers = {}, body }) {
@@ -24,7 +33,8 @@ export function parseAnswer({ status, headers = {}, body }) {
       status === 429 || status >= 500
         ? retryAfterOf(headers['retry-after'], headers.date)
         : undefined;
-    throw new MediamtxError('http', `HTTP ${status}`, { status, retryAfter });
+    const missing = status === 404 && saysMissing(body);
+    throw new MediamtxError('http', `HTTP ${status}`, { status, retryAfter, missing });
   }
   let json;
   try {
@@ -77,15 +87,15 @@ export function parsePath(item) {
   };
 }
 
-/** The settings of a path -> is it on demand (no video until somebody watches)? */
-export const parseDemand = (item) =>
-  isObject(item) && typeof item.name === 'string'
-    ? {
-        confName: item.name,
-        onDemand:
-          item.sourceOnDemand === true ||
-          (typeof item.runOnDemand === 'string' && item.runOnDemand.trim() !== ''),
-      }
+/** The route of the settings of one path; its name may be an expression (`~^cam/(.+)$`). */
+export const settingsRoute = (confName) =>
+  `${PATHS.CONFIG}/${confName.split('/').map(encodeURIComponent).join('/')}`;
+
+/** The settings of a path -> is it on demand (no video until somebody watches)? null: not said. */
+export const parseDemand = (json, confName) =>
+  json.name === confName && typeof json.sourceOnDemand === 'boolean'
+    ? json.sourceOnDemand ||
+      (typeof json.runOnDemand === 'string' && json.runOnDemand.trim() !== '')
     : null;
 
 export const parseVersion = (json) =>
@@ -97,13 +107,15 @@ export const parseVersion = (json) =>
  * What a stream is, from a read.
  * @param {object | undefined} path the path, if the list holds it
  * @param {boolean} complete the whole list was read (else a missing path proves nothing)
- * @param {boolean | undefined} onDemand undefined: the settings are not known
+ * @param {boolean | undefined} onDemand undefined: not known
  */
 export function classify(path, complete, onDemand) {
   if (path?.live) return CLASSES.LIVE;
+  // The "offline" picture: MediaMTX refuses `alwaysAvailable` on a path on demand.
+  if (path?.available) return CLASSES.OFFLINE;
   if (!path && !complete) return CLASSES.UNKNOWN;
-  if (onDemand === true) return CLASSES.STANDBY;
-  if (onDemand === undefined) return CLASSES.UNKNOWN;
+  if (onDemand === undefined) return CLASSES.UNSURE;
+  if (onDemand) return CLASSES.STANDBY;
   return path ? CLASSES.OFFLINE : CLASSES.REMOVED;
 }
 

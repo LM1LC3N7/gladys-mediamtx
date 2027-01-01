@@ -3,11 +3,13 @@
 // of its Control API), nothing of its configuration is ever changed.
 //
 //   reads    every `poll_interval` s (30 by default), measured from the start
-//            of the previous read: the list of the paths, then, when needed,
-//            which ones are on demand (secondary: a failure there never hides
-//            the list). Never sooner: not on a reconnection to Gladys, not on
-//            a restart (the time of the last read is in /data), not on the
-//            Discovery, not on the test button within the interval.
+//            of the previous read: the list of the paths. Never sooner: not on
+//            a reconnection to Gladys, not on a restart (the time of the last
+//            read is in /data), not on the Discovery, not on the test button
+//            within the interval.
+//   settings of ONE path, only when it has no video and nobody knows whether
+//            it is on demand (they may hold the password of a camera); an
+//            option turns it off. Not known: never said "cut".
 //   events   `stream_offline` after two reads in a row without video,
 //            `stream_online` when it comes back. A failed read tells nothing
 //            about the cameras: it fires no event and forgets none. An event
@@ -52,9 +54,11 @@ import {
   parsePath,
   parseVersion,
   rate,
+  settingsRoute,
   validName,
 } from './mediamtx.js';
 import {
+  addressMarks,
   credentialsMarks,
   emptyMemory,
   fileStore,
@@ -133,15 +137,27 @@ export class MediamtxApp {
     this.classes = new Map();
     /** path name -> { in, out } in kb/s, of the last read. */
     this.rates = new Map();
-    /** name of the path settings -> on demand or not. */
-    this.demand = new Map();
-    this.demandAt = null;
+    /** Names of the streams with video at their last read. */
+    this.wasLive = new Set();
+    this.forgetSettings();
     /** path name -> reads in a row without video. */
     this.misses = new Map();
     this.discoveredKey = null;
     /** external id -> the badge last sent. */
     this.badges = new Map();
     this.widgetKey = null;
+  }
+
+  /** Which paths are on demand: asked again, when needed, at the next read. */
+  forgetSettings() {
+    /** name of the path settings -> on demand or not. */
+    this.demand = new Map();
+    /** Of them, the ones taken out of MediaMTX: asked again if they come back. */
+    this.gone = new Set();
+    /** name of the path settings, not understood -> when to ask again (mono). */
+    this.settingsRetry = new Map();
+    /** The route is refused: { status, until (mono) }. */
+    this.settingsRefused = null;
   }
 
   // --- Small tools -------------------------------------------------------------
@@ -275,6 +291,15 @@ export class MediamtxApp {
         await this.begin({ force });
         return;
       }
+      const switched = before.detectOnDemand !== next.detectOnDemand;
+      if (force || switched) this.forgetSettings();
+      if (switched && this.reach === 'ok') {
+        const created = createdDevices(this.gladys);
+        this.updateClasses(this.snapshot, created);
+        await this.publishBadges(created);
+        await this.sayConnected();
+        this.nudgeWidget();
+      }
       if (force && this.blocked) {
         await this.begin({ force });
         return;
@@ -333,13 +358,15 @@ export class MediamtxApp {
       if (this.stale(gen)) return;
     }
     this.blocked = false;
-    // A pause asked by the server outlives a restart.
-    const pause = (this.memory.pausedUntil ?? 0) - this.now();
-    if (pause > 0) {
-      this.pausedUntilMono = this.mono() + pause;
+    // A pause asked by the server outlives a restart; it says nothing of another server.
+    const { pause } = this.memory;
+    const same = pause && addressMarks(pause.salt, c.address).every((m, i) => m === pause.marks[i]);
+    const wait = same ? pause.until - this.now() : 0;
+    if (wait > 0) {
+      this.pausedUntilMono = this.mono() + wait;
       await this.setStatus(false, T.status.paused);
       await this.down(gen);
-      this.scheduleRead(pause);
+      this.scheduleRead(wait);
       return;
     }
     const last = this.memory.lastReadAt;
@@ -381,11 +408,22 @@ export class MediamtxApp {
   /** One read (a read in progress is joined, never doubled). */
   read(gen) {
     if (this.readPromise) return this.readPromise;
-    const run = this.readOnce(gen).finally(() => {
-      if (this.readPromise === run) this.readPromise = null;
-    });
+    const run = this.readOnce(gen)
+      .catch((err) => this.crashed(err, gen))
+      .finally(() => {
+        if (this.readPromise === run) this.readPromise = null;
+      });
     this.readPromise = run;
     return run;
+  }
+
+  /** Not foreseen: said, and the reads go on. */
+  async crashed(err, gen) {
+    this.logger.error(`MediaMTX: read failed (${err?.message})`);
+    if (this.stale(gen)) return;
+    this.scheduleRead(this.config.pollMs);
+    await this.setStatus(false, T.status.failed(err));
+    await this.down(gen);
   }
 
   async readOnce(gen) {
@@ -405,17 +443,20 @@ export class MediamtxApp {
     let snapshot;
     try {
       snapshot = await this.fetchStreams(gen);
-      if (this.stale(gen)) return;
-      await this.fetchDemand(gen, snapshot);
-      if (this.stale(gen)) return;
-      if (this.version === null) await this.fetchVersion();
     } catch (err) {
       if (!this.stale(gen)) await this.failed(err, gen);
       return;
     }
     if (this.stale(gen)) return;
+    // A pause asked there holds every read, but hides nothing of this one.
+    const pause = await this.fetchDemand(gen, snapshot);
+    if (this.stale(gen)) return;
+    if (!pause && this.version === null) await this.fetchVersion();
+    if (this.stale(gen)) return;
     await this.apply(snapshot, gen);
-    if (!this.stale(gen)) this.scheduleNextRead();
+    if (this.stale(gen)) return;
+    if (pause) await this.failed(pause, gen);
+    else this.scheduleNextRead();
   }
 
   async get(path) {
@@ -429,14 +470,19 @@ export class MediamtxApp {
   /** Every page of a list, one request at a time: { items, complete }. */
   async list(gen, route) {
     const items = [];
+    let itemCount = null;
+    let steady = true;
     for (let page = 0; page < LIMITS.MAX_PAGES; page += 1) {
       const answer = parsePage(
         await this.get(`${route}?itemsPerPage=${LIMITS.PAGE_ITEMS}&page=${page}`),
       );
       items.push(...answer.items);
+      // Paths came or went between two pages: one may have slipped through.
+      itemCount ??= answer.itemCount;
+      steady &&= answer.itemCount === itemCount;
       if (this.stale(gen)) return { items, complete: false };
       if (page + 1 >= answer.pageCount) {
-        return { items, complete: items.length >= answer.itemCount };
+        return { items, complete: steady && items.length >= answer.itemCount };
       }
     }
     return { items, complete: false };
@@ -462,41 +508,78 @@ export class MediamtxApp {
   }
 
   /**
-   * Which paths are on demand: read at the start, for a path not seen yet, for
-   * a stream that just stopped (the decision rests on it), and every 10 min.
-   * When it cannot be read now, the paths concerned stay "not known": no event.
+   * Which streams without video are on demand. Their settings are read only for
+   * that, one path at a time: the first time a stream is seen without video,
+   * then once each time it stops (the decision rests on it). Only for the
+   * streams added to Gladys, and for all when the server is (it counts the
+   * ones offline). What cannot be read stays "not known": no event.
+   * Returns the error that asks for a pause, if any. Never throws.
    */
-  async fetchDemand(gen, { paths }) {
+  async fetchDemand(gen, { paths, complete }) {
+    if (!this.config.detectOnDemand) return null;
+    const created = createdDevices(this.gladys);
     const wanted = new Set();
-    for (const path of paths.values()) {
-      const stopped = !path.live && this.snapshot?.paths.get(path.name)?.live;
-      if (stopped || !this.demand.has(path.confName)) wanted.add(path.confName);
+    const look = (name, path, confName) => {
+      if (path?.live) this.wasLive.add(name);
+      // With a picture ("offline" included): not on demand, nothing to ask.
+      if (path?.available) return;
+      const stopped = this.wasLive.delete(name);
+      const back = Boolean(path) && this.gone.delete(confName);
+      if (stopped || back) this.demand.delete(confName);
+      if (!this.demand.has(confName)) wanted.add(confName);
+    };
+    for (const { name } of created.streams) {
+      const path = paths.get(name);
+      const confName = path ? path.confName : this.entry(name).confName;
+      if (path || (complete && confName !== null)) look(name, path, confName);
     }
-    for (const path of this.snapshot?.paths.values() ?? []) {
-      if (path.live && !paths.has(path.name)) wanted.add(path.confName);
+    if (created.server) for (const path of paths.values()) look(path.name, path, path.confName);
+    if (complete) {
+      for (const name of this.wasLive) if (!paths.has(name)) this.wasLive.delete(name);
     }
-    const old = this.demandAt === null || this.mono() - this.demandAt > TIMINGS.demandMaxAge;
-    if (wanted.size === 0 && !old) return;
-    for (const confName of wanted) this.demand.delete(confName);
-    let settings = [];
-    try {
-      ({ items: settings } = await this.list(gen, PATHS.CONFIG));
-    } catch (err) {
-      if (err?.status === 429) throw err;
-      this.logger.debug?.(`MediaMTX: settings of the paths not read (${err?.message})`);
-      // Refused or unknown to this server: told once and for all, every path
-      // counts as not on demand. Anything else is tried again at the next read.
-      if (![401, 403, 404].includes(err?.status)) return;
+    const mono = this.mono();
+    if (this.settingsRefused && mono < this.settingsRefused.until) return null;
+    const ready = [...wanted].filter((c) => !(mono < this.settingsRetry.get(c)));
+    const listed = new Set([...paths.values()].map((p) => p.confName));
+    for (const confName of ready.slice(0, LIMITS.SETTINGS_PER_READ)) {
+      let onDemand = null;
+      let error = null;
+      try {
+        onDemand = parseDemand(await this.get(settingsRoute(confName)), confName);
+      } catch (err) {
+        error = err;
+      }
+      // Another server, or the option turned off meanwhile.
+      if (this.stale(gen) || !this.config.detectOnDemand) return null;
+      if (onDemand !== null) {
+        this.demand.set(confName, onDemand);
+        this.settingsRefused = null;
+        continue;
+      }
+      if (error?.missing) {
+        // Taken out of MediaMTX with its settings: not on demand, gone.
+        if (!listed.has(confName)) {
+          this.demand.set(confName, false);
+          this.gone.add(confName);
+        }
+        continue;
+      }
+      this.logger.debug?.(
+        `MediaMTX: settings of a path not read (${error?.message ?? 'not understood'})`,
+      );
+      if (error?.status === 429 || error?.retryAfter !== undefined) return error;
+      const until = mono + TIMINGS.settingsRetry;
+      if ([401, 403, 404].includes(error?.status)) {
+        this.settingsRefused = { status: error.status, until };
+        return null;
+      }
+      // A server error or a cut connection: asked again at the next read.
+      if (error?.status >= 500) continue;
+      const answered = !error || ['http', 'format', 'size', 'redirect'].includes(error.kind);
+      if (!answered) return null;
+      this.settingsRetry.set(confName, until);
     }
-    if (this.stale(gen)) return;
-    for (const item of settings) {
-      const parsed = parseDemand(item);
-      if (parsed) this.demand.set(parsed.confName, parsed.onDemand);
-    }
-    for (const confName of wanted) {
-      if (!this.demand.has(confName)) this.demand.set(confName, false);
-    }
-    this.demandAt = this.mono();
+    return null;
   }
 
   /** Secondary (a server before /v3/info answers 404): the version is only shown. */
@@ -513,7 +596,7 @@ export class MediamtxApp {
     const before = this.snapshot;
     const created = createdDevices(this.gladys);
     this.updateRates(before, snapshot);
-    this.updateClasses(before, snapshot, created);
+    this.updateClasses(snapshot, created);
     this.snapshot = snapshot;
     if (this.reach !== 'ok') {
       this.logger.info(
@@ -527,7 +610,7 @@ export class MediamtxApp {
     if (this.stale(gen)) return;
     await this.publishBadges(created);
     if (this.stale(gen)) return;
-    await this.setStatus(true, T.status.ok({ version: this.version, ...this.counts() }));
+    await this.sayConnected();
     this.nudgeWidget();
     if (this.stale(gen)) return;
     await this.tellScenes(created, gen);
@@ -550,18 +633,28 @@ export class MediamtxApp {
     }
   }
 
-  updateClasses(before, snapshot, created) {
+  /** The status of a server that answers, with what Gladys cannot see there. */
+  sayConnected() {
+    const unsure = [...this.classes.values()].filter((c) => c === CLASSES.UNSURE).length;
+    let blind = null;
+    if (!this.config.detectOnDemand) blind = T.blind.off;
+    else if (this.settingsRefused) blind = T.blind.refused(this.settingsRefused.status);
+    else if (unsure > 0) blind = T.blind.some(unsure);
+    return this.setStatus(true, T.status.ok({ version: this.version, ...this.counts(), blind }));
+  }
+
+  updateClasses(snapshot, created) {
     const classes = new Map();
     for (const path of snapshot.paths.values()) {
       classes.set(path.name, classify(path, snapshot.complete, this.demand.get(path.confName)));
     }
     for (const { name } of created.streams) {
       const entry = this.entry(name);
-      const path = snapshot.paths.get(name) ?? before?.paths.get(name);
-      const onDemand = path ? this.demand.get(path.confName) : entry.onDemand;
-      if (onDemand !== undefined) entry.onDemand = onDemand;
-      if (!snapshot.paths.has(name)) {
-        classes.set(name, classify(undefined, snapshot.complete, onDemand));
+      const path = snapshot.paths.get(name);
+      // Not in the list: its settings are found by the name they had.
+      if (path) entry.confName = path.confName;
+      else {
+        classes.set(name, classify(undefined, snapshot.complete, this.demand.get(entry.confName)));
       }
     }
     this.classes = classes;
@@ -577,7 +670,7 @@ export class MediamtxApp {
           if (!added.has(kept)) this.memory.streams.delete(kept);
         }
       }
-      entry = { told: null, onDemand: false };
+      entry = { told: null, confName: null };
       this.memory.streams.set(name, entry);
     }
     return entry;
@@ -608,7 +701,9 @@ export class MediamtxApp {
     } else if (err?.status === 429 || err?.retryAfter !== undefined) {
       delay = clamp(err.retryAfter ?? TIMINGS.pauseMin, TIMINGS.pauseMin, TIMINGS.pauseMax);
       this.pausedUntilMono = this.mono() + delay;
-      this.memory.pausedUntil = this.now() + delay;
+      const salt = newSalt();
+      const marks = addressMarks(salt, this.config.address);
+      this.memory.pause = { until: this.now() + delay, salt, marks };
       await this.save();
       status = T.status.paused;
     } else {
@@ -692,7 +787,7 @@ export class MediamtxApp {
       push(
         main,
         ids.feature(FEATURES.STREAMS_OFFLINE),
-        classes.includes(CLASSES.UNKNOWN)
+        classes.includes(CLASSES.UNSURE)
           ? null
           : classes.filter((c) => c === CLASSES.OFFLINE).length,
       );
@@ -737,11 +832,21 @@ export class MediamtxApp {
       const message = {
         [CLASSES.OFFLINE]: T.transport.offline,
         [CLASSES.REMOVED]: T.transport.removed,
-      }[this.classes.get(name)];
+        [CLASSES.UNSURE]: T.transport.unsure,
+      }[name === null ? null : this.classes.get(name)];
       return message ? { transport: 'local', degraded: true, message } : local;
     };
     const entries = created.streams.map((s) => ({ external_id: s.externalId, ...of(s.name) }));
-    if (created.server) entries.push({ external_id: created.server, ...of(null) });
+    if (created.server) {
+      const uncounted =
+        this.reach === 'ok' &&
+        [...this.snapshot.paths.keys()].some((n) => this.classes.get(n) === CLASSES.UNSURE);
+      entries.push({
+        external_id: created.server,
+        ...of(null),
+        ...(uncounted ? { degraded: true, message: T.transport.uncounted } : {}),
+      });
+    }
     const changed = entries.filter((e) => this.badges.get(e.external_id) !== JSON.stringify(e));
     for (let i = 0; i < changed.length; i += LIMITS.TRANSPORTS_PER_REQUEST) {
       const part = changed.slice(i, i + LIMITS.TRANSPORTS_PER_REQUEST);
@@ -787,7 +892,8 @@ export class MediamtxApp {
     const due = [];
     for (const stream of streams) {
       const now = this.classes.get(stream.name) ?? CLASSES.UNKNOWN;
-      if (now === CLASSES.UNKNOWN) continue;
+      // Maybe on demand, or not in a list read in part: nothing is claimed.
+      if (now === CLASSES.UNKNOWN || now === CLASSES.UNSURE) continue;
       const off = now === CLASSES.OFFLINE || now === CLASSES.REMOVED;
       const misses = off ? (this.misses.get(stream.name) ?? 0) + 1 : 0;
       this.misses.set(stream.name, misses);
@@ -853,7 +959,7 @@ export class MediamtxApp {
     if (this.reach === 'ok' && this.mono() - this.snapshot.at < this.config.pollMs) {
       for (const { name } of mine.streams) {
         if (!this.classes.has(name)) {
-          this.classes.set(name, classify(undefined, this.snapshot.complete, false));
+          this.classes.set(name, classify(undefined, this.snapshot.complete, undefined));
         }
       }
       await this.publishStates(this.statesOf(mine));
@@ -875,7 +981,8 @@ export class MediamtxApp {
 
   /**
    * "Test the connection": a refusal is lifted (the user asked), then a read
-   * now, unless the last one is younger than the interval.
+   * now, unless the last one is younger than the interval. Which streams are on
+   * demand is asked again too.
    */
   testConnection() {
     const run = this.enqueue(async () => {
@@ -883,6 +990,7 @@ export class MediamtxApp {
       if (!c) throw new Error(T.errors.notConnected);
       const gen = this.generation;
       const wasBlocked = this.blocked;
+      this.forgetSettings();
       if (wasBlocked || (this.memoryState !== 'loaded' && !c.error)) {
         await this.begin({ force: true });
       }

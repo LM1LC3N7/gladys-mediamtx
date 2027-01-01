@@ -10,6 +10,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   username: '',
   password: '',
   fingerprint: '',
+  detect_on_demand: true,
   poll_interval: POLL_INTERVAL.default,
 });
 
@@ -104,6 +105,8 @@ export function normalizeConfig(raw = {}) {
     username,
     password,
     fingerprint: pin.fingerprint ?? null,
+    /** May the settings of a path without video be read (src/app.js, `fetchDemand`)? */
+    detectOnDemand: raw.detect_on_demand !== false && raw.detect_on_demand !== 'false',
     pollMs: seconds * 1000,
   };
 }

@@ -15,7 +15,10 @@ the notes of the version's GitHub Release.
 - One device per stream of a MediaMTX server: live or not, viewers, bitrate received and sent; one
   device for the server with the totals.
 - Scene triggers "Camera or stream cut" (two reads in a row without video) and "Camera or stream
-  back"; streams on demand never start them.
+  back"; streams on demand do not start them.
+- Option "Recognise on-demand streams": the settings of a stream are read in MediaMTX only when it has
+  no video, one stream at a time. Unticked, or refused by the server, a stream without video is "on
+  standby or cut" and does not start the scene "cut"; the status says so.
 - "MediaMTX streams" dashboard widget.
 - Basic authentication, https with the fingerprint of a self-signed certificate, "Test the
   connection" button; documentation in English and French.

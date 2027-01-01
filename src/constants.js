@@ -36,6 +36,7 @@ export const CLASSES = Object.freeze({
   STANDBY: 'standby', // on demand: no video until somebody watches, normal
   OFFLINE: 'offline',
   REMOVED: 'removed',
+  UNSURE: 'unsure', // no video, but it may be on demand: on standby or cut
   UNKNOWN: 'unknown',
 });
 
@@ -43,7 +44,8 @@ export const CLASSES = Object.freeze({
 export const PATHS = Object.freeze({
   INFO: '/v3/info',
   STREAMS: '/v3/paths/list',
-  CONFIG: '/v3/config/paths/list',
+  /** + `/<name>`: the settings of ONE path, never the whole list. */
+  CONFIG: '/v3/config/paths/get',
 });
 
 /** The default `apiAddress` of MediaMTX is `:9997`. */
@@ -56,7 +58,9 @@ export const LIMITS = Object.freeze({
   STATES_PER_MINUTE: 290,
   PAGE_ITEMS: 200,
   MAX_PAGES: 10,
-  /** One answer: 200 paths are about 200 KB, 200 path settings about 500 KB. */
+  /** Settings of paths read at one read; the others wait for the next one. */
+  SETTINGS_PER_READ: 20,
+  /** One answer: 200 paths are about 200 KB. */
   ANSWER_BYTES: 4 * 1024 * 1024,
   NAME_LENGTH: 150,
   /** Streams offered in the Discovery. */
@@ -73,8 +77,8 @@ export const TIMINGS = Object.freeze({
   readTimeout: 10_000,
   /** No byte for this long during an answer: given up. */
   idleTimeout: 8_000,
-  /** The settings (which streams are on demand) are read again after this long. */
-  demandMaxAge: 10 * 60_000,
+  /** Settings refused or not understood: asked again after this long, if still needed. */
+  settingsRetry: 60 * 60_000,
   retryMax: 5 * 60_000,
   pauseMin: 60_000,
   pauseMax: 6 * 3600_000,

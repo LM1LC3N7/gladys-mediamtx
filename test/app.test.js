@@ -8,7 +8,7 @@ import { normalizeConfig } from '../src/config.js';
 import { LIMITS, TIMINGS } from '../src/constants.js';
 import { buildStreamDevice } from '../src/devices.js';
 import { credentialsMarks, memoryStore } from '../src/store.js';
-import { CAMERA_PASSWORD, PASSWORD, path } from './helpers/fakeMediamtx.js';
+import { CAMERA_PASSWORD, PASSWORD, SETTINGS, path } from './helpers/fakeMediamtx.js';
 import { setup, until, within } from './helpers/setup.js';
 
 const house = () => [
@@ -50,7 +50,7 @@ test('only GET requests, on three routes', async (t) => {
   await ctx.next();
   assert.ok(ctx.mtx.requests.every((r) => r.method === 'GET'));
   assert.deepEqual([...new Set(ctx.mtx.requests.map((r) => r.route))].sort(), [
-    '/v3/config/paths/list',
+    SETTINGS,
     '/v3/info',
     '/v3/paths/list',
   ]);
@@ -97,6 +97,11 @@ test('a stream cut: value and badge at once; the picture played by MediaMTX is n
   assert.equal(ctx.state('door', 'live'), 0);
   assert.equal(ctx.state('door', 'rate_in'), 0);
   assert.match(ctx.badge('door').message.en, /No video/);
+  // Back: the bytes of the picture are not the ones of the camera.
+  ctx.mtx.set('door', 'live', { inboundBytes: 99_000_000 });
+  await ctx.next();
+  assert.equal(ctx.state('door', 'live'), 1);
+  assert.equal(ctx.state('door', 'rate_in'), 0);
 });
 
 test('on demand: standby, neither offline nor degraded; its settings never leave', async (t) => {
@@ -261,24 +266,264 @@ test('no user typed and one is needed: said, and tried again alone', async (t) =
   assert.equal(ctx.status().connected, true);
 });
 
-test('settings or version refused (401, 403, 404): not a refusal, the streams are read', async (t) => {
+/** The server answers `status` on this route. */
+const answers = (ctx, route, status, headers = {}, body = '') => {
+  ctx.mtx.override[route] = (_req, res) => {
+    res.writeHead(status, headers);
+    res.end(body);
+  };
+};
+
+// --- Settings of the paths -----------------------------------------------------------
+
+test('the settings: none read while there is video; one path, once each time it stops', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door'), path('yard'), path('gate')] } });
+  for (let i = 0; i < 45; i += 1) await ctx.next();
+  assert.deepEqual(ctx.mtx.asked(), []);
+  ctx.mtx.set('gate', 'always'); // the offline picture: cannot be on demand
+  ctx.mtx.set('yard', 'dead');
+  for (let i = 0; i < 45; i += 1) await ctx.next();
+  assert.deepEqual(ctx.mtx.asked(), ['yard']);
+  assert.equal(ctx.serverState('streams_offline'), 2);
+  ctx.mtx.set('yard', 'live');
+  await ctx.next();
+  ctx.mtx.set('yard', 'dead');
+  await ctx.next();
+  await ctx.next();
+  assert.deepEqual(ctx.mtx.asked(), ['yard', 'yard']);
+  assert.ok(ctx.mtx.requests.every((r) => !r.url.includes('/config/paths/list')));
+});
+
+test('the settings: only of the streams added, of all when the server is added', async (t) => {
+  for (const withServer of [false, true]) {
+    const ctx = await setup(t, { server: { paths: house() }, created: ['garden'], withServer });
+    assert.deepEqual(ctx.mtx.asked(), withServer ? ['garden', 'attic'] : ['garden']);
+  }
+});
+
+test('the settings: 20 a read at most, the streams added first; meanwhile not known', async (t) => {
+  const paths = Array.from({ length: 50 }, (_, i) => path(`c${i}`, 'dead'));
+  const ctx = await setup(t, { server: { paths }, created: ['c49'] });
+  assert.equal(ctx.mtx.asked().length, 20);
+  assert.equal(ctx.mtx.asked()[0], 'c49');
+  assert.equal(ctx.serverState('streams_offline'), undefined, 'not a number without the rest');
+  const server = () =>
+    ctx.gladys.fake.transports.filter((b) => b.device_external_id.endsWith('server:main')).at(-1);
+  assert.match(server().message.en, /not up to date/);
+  await ctx.next();
+  assert.equal(ctx.mtx.asked().length, 40);
+  await ctx.next();
+  await ctx.next();
+  assert.equal(new Set(ctx.mtx.asked()).size, 50);
+  assert.equal(ctx.mtx.asked().length, 50);
+  assert.equal(ctx.serverState('streams_offline'), 50);
+  assert.equal(server().degraded, undefined);
+});
+
+test('settings refused (401, 403, 404): never said "cut", and it is said; asked again after 1 h', async (t) => {
   for (const status of [401, 403, 404]) {
-    const ctx = await setup(t, { server: { paths: house() }, connect: false });
-    for (const route of ['/v3/config/paths/list', '/v3/info']) {
-      ctx.mtx.override[route] = (_req, res) => {
-        res.writeHead(status);
-        res.end();
-      };
-    }
+    const ctx = await setup(t, {
+      server: { paths: [path('door'), path('cam'), path('gate')] },
+      connect: false,
+    });
+    ctx.mtx.onDemand.set('cam', 'source');
+    answers(ctx, SETTINGS, status);
+    answers(ctx, '/v3/info', status);
     await ctx.gladys.connect();
     await ctx.settled();
+    for (const name of ['door', 'cam']) ctx.mtx.set(name, 'dead');
+    ctx.mtx.set('gate', 'always');
+    for (let i = 0; i < 100; i += 1) await ctx.next();
     assert.equal(ctx.status().connected, true);
-    assert.equal(ctx.state('door', 'live'), 1);
-    assert.equal(ctx.serverState('streams_offline'), 3);
     assert.equal(ctx.store.data.refused, null);
+    // Only the offline picture proves a cut by itself.
+    assert.deepEqual(ctx.events(), [['stream_offline', 'gate', 'no_video']]);
+    assert.equal(ctx.state('door', 'live'), 0);
+    assert.equal(ctx.serverState('streams_offline'), 0, 'the last one known');
+    for (const name of ['door', 'cam']) {
+      assert.match(ctx.badge(name).message.en, /on standby or cut, Gladys cannot tell/);
+    }
+    assert.match(
+      ctx.status().message.en,
+      new RegExp(`refuses .*HTTP ${status}.*"on standby or cut"`),
+    );
+    assert.match(ctx.status().message.fr, /ne lance pas la scène « coupé »/);
+    assert.equal(ctx.mtx.asked().length, 1, 'not asked at each read');
+    // Allowed by now: the test button asks again, the real cut is told.
+    delete ctx.mtx.override[SETTINGS];
+    await within(ctx.gladys.fake.action('test_connection'));
     await ctx.next();
-    assert.equal(ctx.mtx.count('/v3/config/paths/list'), 1, 'not asked at each read');
+    await ctx.next();
+    assert.deepEqual(ctx.events().slice(1), [['stream_offline', 'door', 'no_video']]);
+    assert.equal(ctx.serverState('streams_offline'), 2);
+    assert.doesNotMatch(ctx.status().message.en, /refuses/);
   }
+});
+
+test('settings refused: asked again after 1 h on its own', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door', 'dead')] }, connect: false });
+  answers(ctx, SETTINGS, 403);
+  await ctx.gladys.connect();
+  await ctx.settled();
+  delete ctx.mtx.override[SETTINGS];
+  for (let i = 0; i < 119; i += 1) await ctx.next();
+  assert.equal(ctx.mtx.asked().length, 1);
+  await ctx.next();
+  await ctx.next();
+  assert.equal(ctx.mtx.asked().length, 2);
+  assert.equal(ctx.serverState('streams_offline'), 1);
+});
+
+test('settings in error (500): next read, the others go on; not understood: after 1 h', async (t) => {
+  for (const [status, body, asked] of [
+    [500, '', ['a', 'b', 'a', 'a']],
+    [200, '{}', ['a', 'b']],
+    [200, '<html>', ['a', 'b']],
+    [400, '', ['a', 'b']],
+  ]) {
+    const ctx = await setup(t, {
+      server: { paths: [path('a', 'dead'), path('b', 'dead')] },
+      connect: false,
+    });
+    ctx.mtx.override[SETTINGS] = (req, res) => {
+      const mine = req.url.endsWith('/a');
+      res.writeHead(mine ? status : 200);
+      res.end(mine ? body : JSON.stringify({ name: 'b', sourceOnDemand: false }));
+    };
+    await ctx.gladys.connect();
+    await ctx.settled();
+    await ctx.next();
+    await ctx.next();
+    assert.deepEqual(ctx.mtx.asked(), asked, `${status} ${body}`);
+    assert.match(ctx.badge('a').message.en, /on standby or cut/);
+    assert.match(ctx.badge('b').message.en, /gives nothing/);
+  }
+});
+
+test('the option turned off: no settings read, no cut told, and it is said', async (t) => {
+  const ctx = await setup(t, {
+    server: { paths: [path('door'), path('garden', 'dead')] },
+    config: { detect_on_demand: false },
+  });
+  ctx.mtx.set('door', 'dead');
+  for (let i = 0; i < 5; i += 1) await ctx.next();
+  assert.deepEqual(ctx.mtx.asked(), []);
+  assert.deepEqual(ctx.events(), []);
+  assert.equal(ctx.state('door', 'live'), 0);
+  assert.equal(ctx.serverState('streams_offline'), undefined);
+  assert.match(ctx.status().message.en, /option off.*"on standby or cut" and does not start/);
+  assert.match(ctx.badge('door').message.en, /Gladys cannot tell/);
+  // Turned on: asked at the next read, the cut is told.
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, detect_on_demand: true });
+  assert.doesNotMatch(ctx.status().message.en, /option off/);
+  assert.equal(ctx.reads(), 6, 'no read for that');
+  await ctx.next();
+  await ctx.next();
+  assert.deepEqual(ctx.events(), [['stream_offline', 'door', 'no_video']]);
+  assert.match(ctx.badge('door').message.en, /gives nothing/);
+  // Turned off again: nothing of what was read is used any more, at once.
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, detect_on_demand: false });
+  assert.match(ctx.badge('door').message.en, /Gladys cannot tell/);
+  assert.match(ctx.status().message.en, /option off/);
+});
+
+test('the option turned off during a read: the other settings are not asked', async (t) => {
+  const ctx = await setup(t, { server: { paths: house() }, connect: false });
+  const held = [];
+  ctx.mtx.override[SETTINGS] = (_req, res) => held.push(res);
+  await ctx.gladys.connect();
+  await until(ctx, () => held.length === 1, 'the first settings asked');
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, detect_on_demand: false });
+  held[0].end(JSON.stringify({ name: ctx.mtx.asked()[0], sourceOnDemand: false }));
+  await ctx.settled();
+  assert.equal(ctx.mtx.asked().length, 1);
+  assert.equal(ctx.app.demand.size, 0);
+});
+
+test('a pause asked with the settings (429): the values are published, then every read waits', async (t) => {
+  const ctx = await setup(t, { server: { paths: house() }, connect: false });
+  answers(ctx, SETTINGS, 429, { 'Retry-After': '300' });
+  await ctx.gladys.connect();
+  await ctx.settled();
+  assert.equal(ctx.state('door', 'live'), 1);
+  assert.match(ctx.status().message.en, /asked to wait/);
+  assert.equal(ctx.mtx.requests.length, 2, 'nothing after the 429');
+  await ctx.clock.advance(299_000);
+  assert.equal(ctx.reads(), 1);
+  // Without a delay given: 1 min.
+  answers(ctx, SETTINGS, 429);
+  await ctx.next(1_000);
+  assert.equal(ctx.reads(), 2);
+  assert.match(ctx.status().message.en, /asked to wait/);
+  await ctx.clock.advance(59_000);
+  assert.equal(ctx.reads(), 2);
+  await ctx.next(1_000);
+  assert.equal(ctx.reads(), 3);
+});
+
+// --- Pauses --------------------------------------------------------------------------
+
+test('a pause: 1 min at least, 6 h at most, the same neutral text for 429 and 503', async (t) => {
+  for (const [status, header, wait] of [
+    [429, '1', 60_000],
+    [429, undefined, 60_000],
+    [503, '90', 90_000],
+    [503, '999999', 6 * 3600_000],
+  ]) {
+    const ctx = await setup(t, { server: { paths: [path('door')] }, connect: false });
+    answers(ctx, '/v3/paths/list', status, header ? { 'Retry-After': header } : {});
+    await ctx.gladys.connect();
+    await ctx.settled();
+    assert.match(ctx.status().message.en, /asked to wait before the next read/);
+    assert.doesNotMatch(JSON.stringify(ctx.status().message), /too many|trop de/);
+    await ctx.clock.advance(wait - 1000);
+    assert.equal(ctx.reads(), 1, `${status} ${header}`);
+    await ctx.next(1000);
+    assert.equal(ctx.reads(), 2, `${status} ${header}`);
+  }
+});
+
+test('the pause of a server is not the one of the next server', async (t) => {
+  const store = memoryStore();
+  const ctx = await setup(t, { server: { paths: [path('door')] }, store, connect: false });
+  answers(ctx, '/v3/paths/list', 503, { 'Retry-After': '21600' });
+  await ctx.gladys.connect();
+  await ctx.settled();
+  // The same address, whatever else changes: it still holds.
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, password: 'other' });
+  assert.match(ctx.status().message.en, /asked to wait/);
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, url: '' });
+  await ctx.gladys.fake.configUpdated(ctx.raw);
+  await ctx.clock.advance(60_000);
+  assert.equal(ctx.reads(), 1);
+  assert.ok(!JSON.stringify(store.data).includes('127.0.0.1'), 'no address in /data');
+  // Another address: read at once, also when it was changed during a restart.
+  const kept = JSON.parse(JSON.stringify(store.data));
+  const other = await setup(t, {
+    server: { paths: [path('door')] },
+    memory: kept,
+    clock: ctx.clock,
+  });
+  assert.equal(other.status().connected, true);
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, url: other.mtx.url });
+  await until(ctx, () => ctx.status().connected, 'the new server read');
+});
+
+test('an exception nobody foresaw does not stop the reads', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door')] } });
+  const updateRates = ctx.app.updateRates;
+  ctx.app.updateRates = () => {
+    throw new Error('unforeseen');
+  };
+  await ctx.next();
+  assert.equal(ctx.status().connected, false);
+  assert.equal(ctx.badge('door').transport, 'unreachable');
+  const reads = ctx.reads();
+  await ctx.clock.advance(29_000);
+  assert.equal(ctx.reads(), reads);
+  ctx.app.updateRates = updateRates;
+  await ctx.next(1000);
+  assert.equal(ctx.status().connected, true);
 });
 
 test('a pause asked (429) holds every path and a restart', async (t) => {
@@ -337,7 +582,11 @@ test('a reconnection sends again the status, the badges and the Discovery, not t
   assert.equal(ctx.gladys.fake.transports.length, before.badges + 5);
   assert.equal(ctx.gladys.fake.states.length, before.states);
   await ctx.next();
-  assert.ok(ctx.gladys.fake.states.length > before.states, 'sent again by the next read');
+  const again = ctx.gladys.fake.states.slice(before.states);
+  assert.ok(
+    again.some((x) => x.device_feature_external_id.endsWith('door:live') && x.state === 1),
+    'an unchanged value is sent again by the next read',
+  );
 });
 
 test('getConfig fails: said, tried again, spaced, without end; then it works', async (t) => {
@@ -455,6 +704,27 @@ test('names with a slash, pages, and a list read in part', async (t) => {
   );
 });
 
+test('a path gone between two pages: the list proves nothing about the one it hid', async (t) => {
+  const many = Array.from({ length: 250 }, (_, i) => path(`c${String(i).padStart(3, '0')}`));
+  const ctx = await setup(t, { server: { paths: many }, created: ['c200'] });
+  const states = ctx.gladys.fake.states.length;
+  let pages = 0;
+  ctx.mtx.override['/v3/paths/list'] = (req, res) => {
+    const all = [...ctx.mtx.paths.values()];
+    const page = Number(new URL(req.url, 'http://x').searchParams.get('page'));
+    const items = all.slice(page * 200, (page + 1) * 200);
+    res.writeHead(200);
+    res.end(JSON.stringify({ itemCount: all.length, pageCount: 2, items }));
+    ctx.mtx.paths.delete('c000');
+    pages += 1;
+  };
+  await ctx.next();
+  assert.equal(pages, 2);
+  assert.ok(ctx.gladys.fake.states.slice(states).every((x) => x.state !== 0));
+  assert.equal(ctx.badge('c200').degraded, undefined);
+  assert.equal(ctx.state('c200', 'live'), 1);
+});
+
 test('an empty list is a list: no stream; redirections and odd names are left out', async (t) => {
   const ctx = await setup(t, { server: { paths: [] }, created: ['door'] });
   assert.equal(ctx.serverState('streams_live'), 0);
@@ -502,7 +772,14 @@ test('the same server, another account: the old read is dropped', async (t) => {
   await until(ctx, () => held.length === 1, 'the first read sent');
   await ctx.gladys.fake.configUpdated({ ...ctx.raw, url: '' });
   assert.match(ctx.status().message.en, /Type the address/);
-  await until(ctx, () => held[0].destroyed || held[0].socket?.destroyed, 'the old request aborted');
+  await until(
+    ctx,
+    () => held[0].destroyed || held[0].socket?.destroyed,
+    'the old request aborted',
+    {
+      timeout: 3000, // well before its own deadlines
+    },
+  );
   await ctx.clock.advance(120_000);
   assert.match(ctx.status().message.en, /Type the address/);
   assert.equal(ctx.reads(), 1);
@@ -522,9 +799,9 @@ test('no password, no camera address: logs, statuses, states, widget, /data', as
   ctx.mtx.set('door', 'dead');
   await ctx.next();
   // The settings answer is damaged right after the address of a camera.
-  ctx.mtx.override['/v3/config/paths/list'] = (_req, res) => {
+  ctx.mtx.override[SETTINGS] = (_req, res) => {
     res.writeHead(200);
-    res.end(`{"items":[{"source":"rtsp://admin:${CAMERA_PASSWORD}@192.0.2.10"`);
+    res.end(`{"source":"rtsp://admin:${CAMERA_PASSWORD}@192.0.2.10`);
   };
   ctx.mtx.set('new', 'dead');
   await ctx.next();
@@ -545,7 +822,7 @@ test('no password, no camera address: logs, statuses, states, widget, /data', as
   for (const secret of [PASSWORD, CAMERA_PASSWORD, '192.0.2.10', 'Basic ']) {
     assert.ok(!everything.includes(secret), secret);
   }
-  assert.ok(ctx.mtx.count('/v3/config/paths/list') > 1);
+  assert.ok(ctx.mtx.asked().includes('new'));
 });
 
 test('the test button answers within its budget', async (t) => {

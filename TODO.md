@@ -7,7 +7,7 @@ Handoff document: what is done, what was decided, what comes next.
 - [x] **Milestone 1** (2027-01-01): reads of the Control API, one device per stream and one for the
       server, badges, scene triggers (cut, back), widget, refusals, pause, https with a fingerprint,
       test button, docs en/fr. Tested against the SDK's fake Gladys and a simulated server, and by
-      hand against a real MediaMTX 1.23.0 in Docker (ffmpeg test pattern, local only).
+      hand against real MediaMTX 1.23.0 and 1.9.3 in Docker (ffmpeg test pattern, local only).
       **Never tested with a real camera.**
 - [ ] **Milestone 2 — testers**: real cameras (RTSP, WebRTC), a server with several dozen paths, a
       server behind a reverse proxy. To look at first: how long MediaMTX takes to see a camera that
@@ -23,12 +23,21 @@ Handoff document: what is done, what was decided, what comes next.
 - **Live = `available` and `online`.** Seen on a real 1.23.0: a static source never reached is
   `online: true` (`onlineTime` year 1) and not `available`; an `alwaysAvailable` path playing its
   offline picture is `available` and not `online`. Older servers (1.9.3 seen) only have `ready`.
-- **On demand** comes from the settings of the paths (`sourceOnDemand`, `runOnDemand`). Chosen over
-  `/v3/paths/static-sources/get/{name}`, which says nothing of `runOnDemand` and is missing on older
-  servers. These settings hold camera passwords: read at the start, for a path not seen yet, for a
-  stream that just stopped and every 10 min, never at each read; only a boolean is kept.
-  Not readable for a passing reason: "not known", no event. Refused or missing (401, 403, 404): every
-  path counts as not on demand, asked again after 10 min.
+- **On demand** comes from the settings of the paths (`sourceOnDemand`, `runOnDemand`): the list of the
+  paths says nothing of it (an idle on-demand source and a dead one look the same on 1.23.0 and
+  1.9.3), `/v3/paths/static-sources/get/{name}` nothing of `runOnDemand`. These settings may hold
+  camera passwords, in clear on old servers: read with `/v3/config/paths/get/{name}` (same answers on
+  1.23.0 and 1.9.3, expressions included), never the whole list, only for a path without video: the
+  first time, then once each time it stops (the decision rests on it: a path may have been put on
+  demand since). 20 a read at most. Only a boolean is kept, in memory; /data keeps the _name_ of the
+  settings (`confName` of the list), to ask again for a path that left the list during a restart.
+- **Not known = never "cut"** (class `unsure`): option off, route refused (401, 403, 404: asked again
+  after 1 h), passing failure (next read), path never seen. The 404 "path configuration not found" of
+  MediaMTX is not a refusal: the path was taken out. `alwaysAvailable` with its offline picture is
+  "cut" in every case: MediaMTX refuses it together with on demand (checked on 1.23.0).
+- **A pause (429, `Retry-After`) belongs to an address**: kept in /data with two salted 8-bit marks of
+  it, ignored for another server. Asked with the settings, it does not hide the values just read.
+- **Totals of the server**: without the paths whose name is over 150 characters (said in the docs).
 - **Two reads in a row** before "cut": MediaMTX tries a camera again every 5 s, and every stream is
   cut for a few seconds when it reloads its configuration. A failed read starts the count again.
 - **No event when MediaMTX is down**: it says nothing about the cameras (the badges, the status and

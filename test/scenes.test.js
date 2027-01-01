@@ -9,7 +9,7 @@ import { CLASSES } from '../src/constants.js';
 import { buildStreamDevice } from '../src/devices.js';
 import { memoryStore } from '../src/store.js';
 import { streamsWidget } from '../src/widget.js';
-import { path } from './helpers/fakeMediamtx.js';
+import { SETTINGS, path } from './helpers/fakeMediamtx.js';
 import { setup } from './helpers/setup.js';
 
 const OFF = ['stream_offline', 'door', 'no_video'];
@@ -80,40 +80,84 @@ test('live, on standby, then no longer on demand and without video: that is a cu
   for (let i = 0; i < 3; i += 1) await ctx.next();
   assert.deepEqual(ctx.events(), []);
   ctx.mtx.onDemand.delete('door');
-  // The settings are read again every 10 min.
+  // Known: the settings are not read again on their own.
   for (let i = 0; i < 25; i += 1) await ctx.next();
-  assert.equal(ctx.events().length, 1);
+  assert.deepEqual(ctx.events(), []);
+  assert.deepEqual(ctx.mtx.asked(), ['door']);
+  // Saving the configuration asks again.
+  await ctx.gladys.fake.configUpdated(ctx.raw);
+  await ctx.next();
+  await ctx.next();
+  assert.deepEqual(ctx.events(), [OFF]);
+  assert.deepEqual(ctx.mtx.asked(), ['door', 'door']);
 });
 
-test('on demand on a path that vanishes: no event', async (t) => {
+test('on demand on a path that vanishes: no event, even put on demand while live', async (t) => {
+  for (const since of ['start', 'later']) {
+    const ctx = await setup(t, {
+      server: { paths: [path('door', 'live', { confName: '~^do' }), path('dot', 'dead')] },
+      connect: false,
+    });
+    ctx.mtx.set('dot', 'dead', { confName: '~^do' });
+    if (since === 'start') ctx.mtx.onDemand.set('~^do', 'run');
+    ctx.mtx.kept.add('~^do');
+    await ctx.gladys.connect();
+    await ctx.settled();
+    assert.deepEqual(ctx.mtx.asked(), ['~^do'], 'known for the other path');
+    ctx.mtx.onDemand.set('~^do', 'run');
+    ctx.mtx.paths.delete('door');
+    for (let i = 0; i < 3; i += 1) await ctx.next();
+    assert.deepEqual(ctx.events(), [], since);
+    assert.equal(ctx.badge('door').degraded, undefined);
+  }
+});
+
+test('on demand, added while nobody watches: not known, and its first viewer is not a return', async (t) => {
+  const ctx = await setup(t, { server: { paths: [] }, created: ['run/cam'] });
+  ctx.mtx.onDemand.set('~^run/', 'run');
+  await ctx.next();
+  await ctx.next();
+  assert.match(ctx.badge('run/cam').message.en, /on standby or cut/);
+  ctx.mtx.set('run/cam', 'live', { confName: '~^run/' });
+  await ctx.next();
+  assert.equal(ctx.state('run/cam', 'live'), 1);
+  ctx.mtx.paths.clear();
+  await ctx.next();
+  await ctx.next();
+  assert.deepEqual(ctx.events(), []);
+  assert.equal(ctx.badge('run/cam').degraded, undefined, 'known by now: on standby');
+});
+
+test('a publisher that leaves during a restart: its settings are found again, the cut is told', async (t) => {
+  const store = memoryStore();
   const ctx = await setup(t, {
     server: { paths: [path('door', 'live', { confName: 'all_others' })] },
-    connect: false,
+    store,
   });
-  ctx.mtx.onDemand.set('all_others', 'run');
-  await ctx.gladys.connect();
-  await ctx.settled();
-  const settings = ctx.mtx.override;
+  await ctx.next(); // what was told is written with the next read
+  ctx.mtx.kept.add('all_others');
+  ctx.app.shutdown();
   ctx.mtx.paths.clear();
-  // The settings still hold `all_others`, whatever the paths of the moment.
-  settings['/v3/config/paths/list'] = (_req, res) => {
-    res.writeHead(200);
-    res.end(
-      JSON.stringify({
-        itemCount: 1,
-        pageCount: 1,
-        items: [{ name: 'all_others', sourceOnDemand: false, runOnDemand: 'ffmpeg' }],
-      }),
-    );
-  };
+  const again = await setup(t, { reuse: ctx.mtx, store, created: ['door'] });
+  await again.next();
+  assert.deepEqual(ctx.mtx.asked(), ['all_others']);
+  assert.deepEqual(again.events(), [['stream_offline', 'door', 'removed']]);
+});
+
+test('a path taken out of mediamtx.yml, then put back on demand: no cut told', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door')] } });
+  ctx.mtx.paths.clear();
+  await ctx.next();
+  ctx.mtx.set('door', 'dead');
+  ctx.mtx.onDemand.set('door', 'source');
   for (let i = 0; i < 3; i += 1) await ctx.next();
   assert.deepEqual(ctx.events(), []);
-  assert.equal(ctx.badge('door').degraded, undefined);
+  assert.deepEqual(ctx.mtx.asked(), ['door', 'door']);
 });
 
 test('the settings cannot be read: not known, no event; told once they can', async (t) => {
   const ctx = await setup(t, { server: { paths: [path('door')] } });
-  ctx.mtx.override['/v3/config/paths/list'] = (_req, res) => res.destroy();
+  ctx.mtx.override[SETTINGS] = (_req, res) => res.destroy();
   ctx.mtx.set('door', 'dead');
   await ctx.next();
   await ctx.next();
@@ -121,7 +165,9 @@ test('the settings cannot be read: not known, no event; told once they can', asy
   assert.equal(ctx.state('door', 'live'), 0);
   assert.equal(ctx.status().connected, true);
   assert.deepEqual(ctx.events(), []);
-  delete ctx.mtx.override['/v3/config/paths/list'];
+  assert.match(ctx.badge('door').message.en, /on standby or cut/);
+  assert.match(ctx.status().message.en, /1 without video: on standby or cut, not known/);
+  delete ctx.mtx.override[SETTINGS];
   await ctx.next();
   await ctx.next();
   assert.deepEqual(ctx.events(), [OFF]);
@@ -181,6 +227,32 @@ test('an event Gladys does not accept is tried again, and counts only once accep
   assert.deepEqual(ctx.events(), [['stream_offline', 'yard', 'no_video'], OFF]);
 });
 
+test('Gladys floods (429): the other events wait for the next read', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door'), path('yard')] } });
+  const tried = [];
+  ctx.gladys.publishSceneEvent = async (_key, data) => {
+    tried.push(data.name);
+    throw new GladysApiError(429, 'X', 'no');
+  };
+  ctx.mtx.set('door', 'dead');
+  ctx.mtx.set('yard', 'dead');
+  await ctx.next();
+  await ctx.next();
+  assert.deepEqual(tried, ['door']);
+});
+
+test('a cut told, then not known any more (option off): the return is still told', async (t) => {
+  const ctx = await setup(t, { server: { paths: [path('door')] } });
+  ctx.mtx.set('door', 'dead');
+  await ctx.next();
+  await ctx.next();
+  await ctx.gladys.fake.configUpdated({ ...ctx.raw, detect_on_demand: false });
+  await ctx.next();
+  ctx.mtx.set('door', 'live');
+  await ctx.next();
+  assert.deepEqual(ctx.events(), [OFF, ON]);
+});
+
 test('a stream deleted then added again starts afresh', async (t) => {
   const ctx = await setup(t, { server: { paths: [path('door')] } });
   const device = buildStreamDevice(ctx.gladys, 'door');
@@ -211,6 +283,7 @@ test('the widget: valid, the cut streams first, ten rows at most', () => {
     row('standby', CLASSES.STANDBY),
     row('z-cut', CLASSES.OFFLINE),
     row('gone', CLASSES.REMOVED),
+    row('maybe', CLASSES.UNSURE),
     row('b-live', CLASSES.LIVE, { readers: null, rateIn: null }),
   ];
   const content = streamsWidget('ok', streams);
@@ -218,13 +291,14 @@ test('the widget: valid, the cut streams first, ten rows at most', () => {
   const { items } = content.components.find((c) => c.type === 'status');
   assert.deepEqual(
     items.map((i) => i.label),
-    ['z-cut', 'gone', 'a-live', 'b-live', 'standby'],
+    ['z-cut', 'gone', 'maybe', 'a-live', 'b-live', 'standby'],
   );
-  assert.deepEqual(items[2].value, {
+  assert.deepEqual(items[2].value, { en: 'On standby or cut', fr: 'En veille ou coupé' });
+  assert.deepEqual(items[3].value, {
     en: 'Live · 2 viewers · 2.4 Mb/s',
     fr: 'En direct · 2 lecteurs · 2,4 Mb/s',
   });
-  assert.equal(items[3].value.en, 'Live');
+  assert.equal(items[4].value.en, 'Live');
   const tiles = content.components.filter((c) => c.type === 'value');
   assert.deepEqual(
     tiles.map((c) => c.value),

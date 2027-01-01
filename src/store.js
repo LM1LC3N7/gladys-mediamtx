@@ -3,10 +3,13 @@
 // container), in one small JSON file readable by the container user only:
 //   - a user name and password MediaMTX refused, as two salted 8-bit marks
 //     (they only say "the same ones were refused");
-//   - the end of a pause asked by the server, the time of the last read;
-//   - per stream added to Gladys, its path name and the last thing the scenes
-//     were told (live or offline), so a cut during a restart is not lost.
-// No password, no address.
+//   - the end of a pause asked by the server, with two such marks of its
+//     address (the pause of a server is not the one of the next server);
+//   - the time of the last read;
+//   - per stream added to Gladys, its path name, the name of its settings in
+//     MediaMTX and the last thing the scenes were told (live or offline), so a
+//     cut during a restart is not lost.
+// No password, no address, nothing read in the settings of a path.
 //
 // `load()` tells "no file" (null) from "a file that cannot be read" (throws):
 // an unreadable /data is never taken for an empty one. A file whose content is
@@ -18,7 +21,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstat, readFile, rename, writeFile } from 'node:fs/promises';
 import { LIMITS, STATE_FILE, TIMINGS } from './constants.js';
 
-const MAX_SIZE = 512 * 1024;
+const MAX_SIZE = 1024 * 1024;
 const files = { lstat, readFile, rename, writeFile };
 
 /** @param {typeof files} [fs] the file system (tests inject failures) */
@@ -97,28 +100,39 @@ export const credentialsMarks = (salt, { address, username, password }) =>
         .digest()[0],
   );
 
+/** The same marks for an address alone. */
+export const addressMarks = (salt, address) =>
+  credentialsMarks(salt, { address, username: '', password: '' });
+
 export const newSalt = () => randomBytes(8).toString('hex');
 
 export const emptyMemory = () => ({
   refused: null,
-  pausedUntil: null,
+  /** { until, salt, marks } */
+  pause: null,
   lastReadAt: null,
-  /** path name -> { told: 'live' | 'offline' | null, onDemand: boolean } */
+  /** path name -> { told: 'live' | 'offline' | null, confName: string | null } */
   streams: new Map(),
 });
 
 const isByte = (v) => Number.isInteger(v) && v >= 0 && v < 256;
+const areMarks = (v) =>
+  /^[0-9a-f]{16}$/.test(v?.salt) &&
+  Array.isArray(v.marks) &&
+  v.marks.length === 2 &&
+  v.marks.every(isByte);
+const shortText = (v) =>
+  typeof v === 'string' && v.length > 0 && v.length <= LIMITS.NAME_LENGTH ? v : null;
 
 /** Repaired and bounded. A date in the future is not trusted. */
 export function normalizeMemory(raw, now) {
   const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = emptyMemory();
-  const r = data.refused;
-  if (/^[0-9a-f]{16}$/.test(r?.salt) && Array.isArray(r.marks) && r.marks.length === 2) {
-    if (r.marks.every(isByte)) out.refused = { salt: r.salt, marks: [...r.marks] };
-  }
-  if (Number.isFinite(data.pausedUntil) && data.pausedUntil > now) {
-    out.pausedUntil = Math.min(data.pausedUntil, now + TIMINGS.pauseMax);
+  const { refused, pause } = data;
+  if (areMarks(refused)) out.refused = { salt: refused.salt, marks: [...refused.marks] };
+  if (areMarks(pause) && Number.isFinite(pause.until) && pause.until > now) {
+    const until = Math.min(pause.until, now + TIMINGS.pauseMax);
+    out.pause = { until, salt: pause.salt, marks: [...pause.marks] };
   }
   if (Number.isFinite(data.lastReadAt)) out.lastReadAt = Math.min(data.lastReadAt, now);
   for (const entry of Array.isArray(data.streams) ? data.streams : []) {
@@ -126,7 +140,7 @@ export function normalizeMemory(raw, now) {
     if (typeof entry?.name !== 'string' || entry.name.length > LIMITS.NAME_LENGTH) continue;
     out.streams.set(entry.name, {
       told: ['live', 'offline'].includes(entry.told) ? entry.told : null,
-      onDemand: entry.onDemand === true,
+      confName: shortText(entry.confName),
     });
   }
   return out;
@@ -138,6 +152,6 @@ export const serializeMemory = (memory) => ({
   streams: [...memory.streams].map(([name, entry]) => ({
     name,
     told: entry.told,
-    onDemand: entry.onDemand,
+    confName: entry.confName,
   })),
 });

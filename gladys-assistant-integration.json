@@ -72,8 +72,8 @@
         "fr": "Mot de passe"
       },
       "description": {
-        "en": "Kept by Gladys in its database, never shown again, sent only to MediaMTX, at each read. Over http:// it crosses your local network in clear.",
-        "fr": "Gardé par Gladys dans sa base, jamais réaffiché, envoyé seulement à MediaMTX, à chaque lecture. En http:// il traverse votre réseau local en clair."
+        "en": "Kept by Gladys in its database, never shown again, sent only to MediaMTX, at each read. Over http:// it crosses your network in clear: use https:// or a network you trust.",
+        "fr": "Gardé par Gladys dans sa base, jamais réaffiché, envoyé seulement à MediaMTX, à chaque lecture. En http:// il traverse votre réseau en clair : utilisez https:// ou un réseau de confiance."
       },
       "required": false
     },
@@ -89,6 +89,20 @@
         "fr": "Seulement pour https:// avec un certificat auto-signé : son empreinte SHA-256. Gladys accepte alors ce certificat et aucun autre. Vide : le certificat doit venir d'une autorité reconnue."
       },
       "required": false
+    },
+    {
+      "key": "detect_on_demand",
+      "type": "boolean",
+      "label": {
+        "en": "Recognise on-demand streams",
+        "fr": "Reconnaître les flux à la demande"
+      },
+      "description": {
+        "en": "When a stream has no video, Gladys reads the settings of this stream in MediaMTX, to know whether it is cut or just on standby, and keeps only that yes or no. These settings may hold the password of the camera: MediaMTX before 1.21.4 sends it, in clear over http:// (use https:// or a network you trust). Unticked: no settings are read, but a stream without video is \"on standby or cut\" and does not start the scene \"Camera or stream cut\".",
+        "fr": "Quand un flux n'a pas de vidéo, Gladys lit les réglages de ce flux dans MediaMTX, pour savoir s'il est coupé ou seulement en veille, et ne garde que ce oui ou non. Ces réglages peuvent contenir le mot de passe de la caméra : MediaMTX avant 1.21.4 l'envoie, en clair en http:// (utilisez https:// ou un réseau de confiance). Décochée : aucun réglage n'est lu, mais un flux sans vidéo est « en veille ou coupé » et ne lance pas la scène « Caméra ou flux coupé »."
+      },
+      "required": false,
+      "default": true
     },
     {
       "key": "poll_interval",
@@ -125,8 +139,8 @@
         "fr": "Caméra ou flux coupé"
       },
       "description": {
-        "en": "No more video on a stream added to Gladys (two reads in a row), while MediaMTX itself answers. Never for a stream on demand.",
-        "fr": "Plus de vidéo sur un flux ajouté à Gladys (deux lectures de suite), alors que MediaMTX répond. Jamais pour un flux à la demande."
+        "en": "No more video on a stream added to Gladys (two reads in a row), while MediaMTX itself answers. Not for a stream on demand, nor for one Gladys cannot tell from it (option unticked, or settings refused by the server).",
+        "fr": "Plus de vidéo sur un flux ajouté à Gladys (deux lectures de suite), alors que MediaMTX répond. Pas pour un flux à la demande, ni pour un flux que Gladys ne peut pas en distinguer (option décochée, ou réglages refusés par le serveur)."
       },
       "fields": [
         {

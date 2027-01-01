@@ -40,9 +40,11 @@ test/kit/           clocks and certificates (from gladys-testkit)
 
 - External ids, feature, trigger, widget and manifest keys are forever.
 - Read only: GET requests, never `/v3/config/*/patch`, `add`, `replace`, `delete` nor `kick`.
-- The settings of the paths hold camera addresses and passwords: only "on demand or not" leaves
+- The settings of a path may hold the address and password of a camera: never read the whole list, only
+  one path, when it has no video and nobody knows whether it is on demand (`fetchDemand`). Only "on demand or not" leaves
   `parseDemand`; never log a text sent by the server, nor an error of `JSON.parse`.
 - Live = `available` AND `online` (each one alone lies, see `parsePath`).
+- Not known whether on demand (option off, settings refused, never seen): `unsure`, never "cut".
 - A failed read fires no event and forgets none; an event is noted as told only once accepted.
 - `mono` decides delays and rates; `now` only dates /data.
 - Every wait in a test is bounded in real time (`until`, `within`).

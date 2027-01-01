@@ -111,6 +111,28 @@ test('the configuration matches the code', () => {
   assert.ok(!manifest.config_schema.some((f) => f.key.startsWith('gladys_')), 'no gladys_ key');
 });
 
+test('the option on the settings of the streams: what is read, and what is lost without it', () => {
+  const field = manifest.config_schema.find((f) => f.key === 'detect_on_demand');
+  assert.deepEqual([field.type, field.default, field.required], ['boolean', true, false]);
+  assert.match(
+    field.description.en,
+    /password of the camera.*1\.21\.4.*https:\/\/.*does not start/,
+  );
+  assert.match(
+    field.description.fr,
+    /mot de passe de la caméra.*1\.21\.4.*https:\/\/.*ne lance pas/,
+  );
+  const [cut] = manifest.scene_triggers;
+  assert.match(cut.description.en, /option unticked, or settings refused/);
+  assert.match(cut.description.fr, /option décochée, ou réglages refusés/);
+  for (const lang of ['en', 'fr']) {
+    const docs = read(`docs/${lang}.md`);
+    for (const word of ['1.20.1', '1.21.4', '`runOnDemand`', '/v3/config/paths/get/']) {
+      assert.ok(docs.includes(word), `docs/${lang}.md: ${word}`);
+    }
+  }
+});
+
 test('the actions are the ones the code handles', () => {
   assert.deepEqual(manifest.actions.map((a) => a.key).sort(), Object.values(ACTIONS).sort());
   for (const name of Object.keys(ACTIONS)) {

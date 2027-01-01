@@ -13,9 +13,23 @@ import { normalizeConfig, parseAddress, parseFingerprint } from '../src/config.j
 import { CLASSES, LIMITS, TIMINGS } from '../src/constants.js';
 import { buildStreamDevice, streamNameOf } from '../src/devices.js';
 import { retryAfterOf } from '../src/http.js';
-import { formatRate } from '../src/i18n.js';
-import { classify, parseDemand, parsePath, parseVersion, rate } from '../src/mediamtx.js';
-import { emptyMemory, fileStore, normalizeMemory, serializeMemory } from '../src/store.js';
+import { T, formatRate } from '../src/i18n.js';
+import {
+  classify,
+  parseDemand,
+  parsePath,
+  parseVersion,
+  rate,
+  settingsRoute,
+} from '../src/mediamtx.js';
+import {
+  addressMarks,
+  credentialsMarks,
+  emptyMemory,
+  fileStore,
+  normalizeMemory,
+  serializeMemory,
+} from '../src/store.js';
 
 const fixture = async (name) =>
   JSON.parse(await readFile(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')).items;
@@ -78,6 +92,14 @@ test('the configuration: account, fingerprint, interval', () => {
     assert.equal(normalizeConfig({ ...ok, poll_interval: value }).pollMs, ms, `${value}`);
   }
   assert.equal(normalizeConfig(null).error, 'address_empty');
+  for (const [value, on] of [
+    [undefined, true],
+    [true, true],
+    [false, false],
+    ['false', false],
+  ]) {
+    assert.equal(normalizeConfig({ ...ok, detect_on_demand: value }).detectOnDemand, on);
+  }
 });
 
 test('the answers of real servers: which streams are live', async () => {
@@ -104,15 +126,18 @@ test('unknown stays unknown', () => {
   assert.equal(parsePath({ name: 'a b', ready: true }), null);
   const p = parsePath({ name: 'a', available: true, readerCount: '2', inboundBytes: null });
   assert.deepEqual([p.readers, p.bytesIn, p.bytesOut], [null, null, null]);
-  assert.equal(parseDemand({ sourceOnDemand: true }), null);
-  assert.deepEqual(parseDemand({ name: 'a', runOnDemand: ' ' }), {
-    confName: 'a',
-    onDemand: false,
-  });
+  const demand = (settings) => parseDemand({ name: 'a', ...settings }, 'a');
+  assert.equal(demand({ sourceOnDemand: false, runOnDemand: ' ' }), false);
+  assert.equal(demand({ sourceOnDemand: true }), true);
+  assert.equal(demand({ sourceOnDemand: false, runOnDemand: 'ffmpeg' }), true);
+  assert.equal(demand({}), null, 'not said');
+  assert.equal(demand({ name: 'b', sourceOnDemand: false }), null, 'another path');
   assert.equal(parseVersion({ version: 'v1.23.0' }), 'v1.23.0');
   assert.equal(parseVersion({ version: '<b>' }), null);
   assert.equal(classify(undefined, false, false), CLASSES.UNKNOWN);
-  assert.equal(classify({ live: false }, true, undefined), CLASSES.UNKNOWN);
+  assert.equal(classify({ live: false }, true, undefined), CLASSES.UNSURE);
+  assert.equal(classify(undefined, true, undefined), CLASSES.UNSURE);
+  assert.equal(classify({ live: false, available: true }, true, undefined), CLASSES.OFFLINE);
 });
 
 test('the rate: unknown without two comparable reads', () => {
@@ -137,6 +162,37 @@ test('Retry-After: seconds or a date of the same server', () => {
   assert.equal(retryAfterOf('Fri, 01 Jan 2027 10:05:00 GMT', undefined), undefined);
   assert.equal(retryAfterOf(undefined, date), undefined);
   assert.equal(retryAfterOf('soon', date), undefined);
+});
+
+test('the texts of the badges: 200 characters at most (Gladys refuses more)', () => {
+  for (const [key, text] of Object.entries(T.transport)) {
+    for (const lang of ['en', 'fr']) assert.ok(text[lang].length <= 200, `${key}.${lang}`);
+  }
+});
+
+test('the route of the settings: an expression or a slash in the name', () => {
+  const base = '/v3/config/paths/get/';
+  assert.equal(settingsRoute('house/front-door'), `${base}house/front-door`);
+  assert.equal(settingsRoute('~^run/(.+)$'), `${base}~%5Erun/(.%2B)%24`);
+  assert.equal(settingsRoute('~^a?b#c'), `${base}~%5Ea%3Fb%23c`);
+});
+
+test('the marks: two different bytes, from the address, the user and the password', () => {
+  const salt = '0123456789abcdef';
+  const of = (base, username, password) =>
+    credentialsMarks(salt, { address: { base }, username, password });
+  const first = of('http://a', 'u', 'p');
+  assert.equal(first.length, 2);
+  assert.notEqual(first[0], first[1]);
+  for (const other of [
+    of('http://b', 'u', 'p'),
+    of('http://a', 'v', 'p'),
+    of('http://a', 'u', 'q'),
+  ]) {
+    assert.notDeepEqual(other, first);
+  }
+  const marks = (base) => addressMarks(salt, { base });
+  assert.notDeepEqual(marks('http://a'), marks('http://b'));
 });
 
 test('external ids: reversible, and only ours', () => {
@@ -174,11 +230,11 @@ test('/data: no file, a round trip, a damaged file set aside', async (t) => {
   assert.equal(await store.load(), null);
   const memory = emptyMemory();
   memory.lastReadAt = 5;
-  memory.streams.set('__proto__', { told: 'live', onDemand: true });
+  memory.streams.set('__proto__', { told: 'live', confName: 'all_others' });
   await Promise.all([store.save({ a: 1 }), store.save(serializeMemory(memory))]);
   const back = normalizeMemory(await store.load(), 10);
   assert.equal(back.lastReadAt, 5);
-  assert.deepEqual([...back.streams], [['__proto__', { told: 'live', onDemand: true }]]);
+  assert.deepEqual([...back.streams], [['__proto__', { told: 'live', confName: 'all_others' }]]);
   assert.deepEqual(await readdir(dir), ['state.json']);
   for (const content of ['{"refused":', '', `"${'x'.repeat(1024 * 1024)}"`]) {
     await writeFile(file, content);
@@ -214,23 +270,24 @@ test('/data: repaired, bounded, a date in the future is not trusted', () => {
   const m = normalizeMemory(
     {
       refused: { salt: 'x', marks: [1, 2] },
-      pausedUntil: now + 99 * 3600_000,
+      pause: { until: now + 99 * 3600_000, salt: '0123456789abcdef', marks: [1, 2] },
       lastReadAt: now + 5,
       streams: [
         null,
         { name: 3 },
-        { name: 'a', told: 'x', onDemand: 'yes' },
+        { name: 'a', told: 'x', confName: 'c'.repeat(200) },
         ...Array.from({ length: 2000 }, (_, i) => ({ name: `s${i}`, told: 'offline' })),
       ],
     },
     now,
   );
   assert.equal(m.refused, null);
-  assert.equal(m.pausedUntil, now + TIMINGS.pauseMax);
+  assert.equal(m.pause.until, now + TIMINGS.pauseMax);
   assert.equal(m.lastReadAt, now);
-  assert.deepEqual(m.streams.get('a'), { told: null, onDemand: false });
+  assert.deepEqual(m.streams.get('a'), { told: null, confName: null });
   assert.equal(m.streams.size, LIMITS.KEPT_STREAMS);
-  for (const raw of [null, [], 'x', { streams: {} }]) {
+  const pause = { until: now + 1000, salt: '0123456789abcdef', marks: [1] };
+  for (const raw of [null, [], 'x', { streams: {} }, { pause }]) {
     assert.deepEqual(normalizeMemory(raw, now), emptyMemory());
   }
 });

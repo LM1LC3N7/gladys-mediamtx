@@ -5,8 +5,8 @@ A [Gladys Assistant](https://gladysassistant.com) external integration for
 how many viewers, which bitrate; a scene when a camera is cut; a dashboard widget. Read only: nothing
 is changed in MediaMTX and no image goes through Gladys.
 
-Unofficial, not affiliated with the MediaMTX project. Tested against a real MediaMTX 1.23.0 server
-with test streams; never tested with a real camera.
+Unofficial, not affiliated with the MediaMTX project. Tested against real MediaMTX 1.23.0 and 1.9.3
+servers with test streams; never tested with a real camera.
 
 - User documentation: [English](docs/en.md), [français](docs/fr.md).
 - Changes: [CHANGELOG.md](CHANGELOG.md). Decisions and next steps: [TODO.md](TODO.md).
