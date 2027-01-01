@@ -63,3 +63,7 @@ Handoff document: what is done, what was decided, what comes next.
 - **Logo**: `logo.png` of the MediaMTX repository (MIT), unmodified; no trademark rule found on
   mediamtx.org nor in the repository.
 - **CI workflows**: those of the template, untouched.
+
+## Next patch
+
+Next patch: re-read a path's on-demand setting after a MediaMTX outage and once a day (r2 N1); one passing 401/403/404 on the settings should not block 'cut' for an hour (N2); paths in permanent 500 must not starve the next ones (N3); tests for the surviving mutants (N4, mediamtx-r2)
