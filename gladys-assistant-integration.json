@@ -1,177 +1,235 @@
 {
   "manifest_version": 1,
   "type": "device",
-  "name": "Demo Devices Template",
+  "name": "MediaMTX",
   "description": {
-    "en": "Starter template showing sensors, a switch, a dimmable light and a smart plug.",
-    "fr": "Template de démarrage : capteurs, interrupteur, lampe variable et prise connectée."
+    "en": "The video streams of your MediaMTX server: live or cut, viewers, bitrate, scenes.",
+    "fr": "Les flux vidéo de votre serveur MediaMTX : en direct ou coupés, lecteurs, débit, scènes."
   },
-  "version": "1.0.0",
-  "docker_image": "ghcr.io/gladysassistant/integration-template-js:1.0.0",
+  "version": "0.1.0",
+  "docker_image": "ghcr.io/lm1lc3n7/gladys-mediamtx:0.1.0",
   "gladys_version": ">=5.1.0",
-  "cover_image": "https://raw.githubusercontent.com/GladysAssistant/integration-template-js/master/cover.png",
-  "categories": ["lighting", "security", "environment"],
-  "transports": ["local", "cloud"],
+  "cover_image": "https://raw.githubusercontent.com/LM1LC3N7/gladys-mediamtx/main/cover.png",
+  "categories": ["security", "servers"],
+  "transports": ["local"],
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": {
+        "en": "How it works",
+        "fr": "Fonctionnement"
+      },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "Gladys reads the Control API of your own MediaMTX server: which streams are live, how many viewers, which bitrate. It only reads: nothing is ever changed in MediaMTX, and no image goes through Gladys. Before you start, in mediamtx.yml: set \"api: yes\" and create a user with the \"api\" permission (by default the API only answers to the machine of MediaMTX itself); the documentation gives the lines to copy. Tested against a real MediaMTX 1.23.0 server with test streams. Never tested with a real camera. Unofficial integration, not affiliated with the MediaMTX project.",
+        "fr": "Gladys lit l'API de contrôle de votre propre serveur MediaMTX : quels flux sont en direct, combien de lecteurs, quel débit. Elle ne fait que lire : rien n'est modifié dans MediaMTX, et aucune image ne passe par Gladys. Avant de commencer, dans mediamtx.yml : mettez « api: yes » et créez un utilisateur avec la permission « api » (par défaut, l'API ne répond qu'à la machine de MediaMTX elle-même) ; la documentation donne les lignes à copier. Testé avec un vrai serveur MediaMTX 1.23.0 et des flux de test. Jamais testé avec une vraie caméra. Intégration non officielle, sans lien avec le projet MediaMTX."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://mediamtx.org/docs/features/control-api",
+          "label": {
+            "en": "The Control API of MediaMTX",
+            "fr": "L'API de contrôle de MediaMTX"
+          }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
-      "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
+      "key": "url",
+      "type": "string",
+      "label": {
+        "en": "Address of the MediaMTX API",
+        "fr": "Adresse de l'API de MediaMTX"
       },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
-      "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
+      "description": {
+        "en": "http://<IP>:9997 (apiAddress in mediamtx.yml; port 9997 when none is typed). Not the rtsp:// address of a stream. https:// when MediaMTX serves its API over https.",
+        "fr": "http://<IP>:9997 (apiAddress dans mediamtx.yml ; port 9997 si aucun n'est saisi). Pas l'adresse rtsp:// d'un flux. https:// si MediaMTX sert son API en https."
+      },
+      "placeholder": {
+        "en": "e.g. http://192.168.1.20:9997",
+        "fr": "ex. http://192.168.1.20:9997"
+      },
+      "required": true
     },
     {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
-      "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
+      "key": "username",
+      "type": "string",
+      "label": {
+        "en": "User name",
+        "fr": "Nom d'utilisateur"
       },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
-      "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
+      "description": {
+        "en": "The user of mediamtx.yml that has the \"api\" permission. Empty only if your server lets Gladys read its API without a user.",
+        "fr": "L'utilisateur de mediamtx.yml qui a la permission « api ». Vide seulement si votre serveur laisse Gladys lire son API sans utilisateur."
+      },
+      "required": false
     },
     {
-      "key": "unit",
-      "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
+      "key": "password",
+      "type": "secret",
+      "label": {
+        "en": "Password",
+        "fr": "Mot de passe"
+      },
+      "description": {
+        "en": "Kept by Gladys in its database, never shown again, sent only to MediaMTX, at each read. Over http:// it crosses your local network in clear.",
+        "fr": "Gardé par Gladys dans sa base, jamais réaffiché, envoyé seulement à MediaMTX, à chaque lecture. En http:// il traverse votre réseau local en clair."
+      },
+      "required": false
+    },
+    {
+      "key": "fingerprint",
+      "type": "string",
+      "label": {
+        "en": "Certificate fingerprint (https)",
+        "fr": "Empreinte du certificat (https)"
+      },
+      "description": {
+        "en": "Only for https:// with a self-signed certificate: its SHA-256 fingerprint. Gladys then accepts this certificate and no other. Empty: the certificate must come from a known authority.",
+        "fr": "Seulement pour https:// avec un certificat auto-signé : son empreinte SHA-256. Gladys accepte alors ce certificat et aucun autre. Vide : le certificat doit venir d'une autorité reconnue."
+      },
+      "required": false
+    },
+    {
+      "key": "poll_interval",
+      "type": "number",
+      "label": {
+        "en": "Refresh (seconds)",
+        "fr": "Rafraîchissement (secondes)"
+      },
+      "description": {
+        "en": "How often Gladys reads MediaMTX, from 15 to 3600 seconds. A cut is told to the scenes after two reads in a row without video.",
+        "fr": "Fréquence de lecture de MediaMTX, de 15 à 3600 secondes. Une coupure est signalée aux scènes après deux lectures de suite sans vidéo."
+      },
       "required": false,
-      "default": "celsius",
-      "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
-      ]
-    },
-    {
-      "key": "poll_frequency",
-      "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
-      "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
-      },
-      "required": false,
-      "default": 300,
-      "min": 60,
+      "default": 30,
+      "min": 15,
       "max": 3600
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
+      "key": "test_connection",
+      "label": {
+        "en": "Test the connection",
+        "fr": "Tester la connexion"
+      },
       "timeout_seconds": 30
-    },
-    {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
     }
   ],
   "scene_triggers": [
     {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
+      "key": "stream_offline",
+      "label": {
+        "en": "Camera or stream cut",
+        "fr": "Caméra ou flux coupé"
+      },
       "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
+        "en": "No more video on a stream added to Gladys (two reads in a row), while MediaMTX itself answers. Never for a stream on demand.",
+        "fr": "Plus de vidéo sur un flux ajouté à Gladys (deux lectures de suite), alors que MediaMTX répond. Jamais pour un flux à la demande."
       },
       "fields": [
         {
-          "key": "device",
+          "key": "stream",
           "type": "select",
           "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
+          "required": false,
+          "label": {
+            "en": "Stream (empty: any)",
+            "fr": "Flux (vide : tous)"
+          }
         },
         {
-          "key": "target",
-          "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
+          "key": "reason",
+          "type": "select",
+          "required": false,
+          "label": {
+            "en": "Reason (empty: any)",
+            "fr": "Raison (vide : toutes)"
+          },
           "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
+            {
+              "value": "no_video",
+              "label": {
+                "en": "No video arrives",
+                "fr": "Aucune vidéo n'arrive"
+              }
+            },
+            {
+              "value": "removed",
+              "label": {
+                "en": "No longer in MediaMTX",
+                "fr": "Plus dans MediaMTX"
+              }
+            }
           ]
         }
       ],
       "variables": [
         {
-          "key": "target",
+          "key": "name",
           "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
+          "label": {
+            "en": "Stream name",
+            "fr": "Nom du flux"
+          }
+        },
+        {
+          "key": "reason",
+          "type": "string",
+          "label": {
+            "en": "Reason (no_video, removed)",
+            "fr": "Raison (no_video, removed)"
+          }
         }
       ]
-    }
-  ],
-  "scene_actions": [
+    },
     {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
+      "key": "stream_online",
+      "label": {
+        "en": "Camera or stream back",
+        "fr": "Caméra ou flux de retour"
       },
-      "timeout_seconds": 15,
+      "description": {
+        "en": "Video arrives again on a stream that was cut.",
+        "fr": "La vidéo arrive de nouveau sur un flux qui était coupé."
+      },
       "fields": [
         {
-          "key": "device",
+          "key": "stream",
           "type": "select",
           "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
+          "required": false,
+          "label": {
+            "en": "Stream (empty: any)",
+            "fr": "Flux (vide : tous)"
+          }
         }
       ],
-      "outputs": [
+      "variables": [
         {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
+          "key": "name",
+          "type": "string",
+          "label": {
+            "en": "Stream name",
+            "fr": "Nom du flux"
+          }
         }
       ]
     }
   ],
   "widgets": [
     {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
-      "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
+      "key": "streams",
+      "label": {
+        "en": "MediaMTX streams",
+        "fr": "Flux MediaMTX"
       },
-      "icon": "activity",
-      "action_timeout_seconds": 15
+      "description": {
+        "en": "The streams added to Gladys: live or cut, viewers, bitrate.",
+        "fr": "Les flux ajoutés à Gladys : en direct ou coupés, lecteurs, débit."
+      },
+      "icon": "video"
     }
   ]
 }

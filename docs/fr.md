@@ -1,67 +1,147 @@
-# Template de démonstration
+# MediaMTX
 
-Ceci est la documentation utilisateur de l'intégration. Gladys ré-héberge ce
-fichier et affiche un lien **Documentation** permanent vers lui dans l'écran
-de configuration (dans la langue de l'utilisateur, avec l'anglais en repli) —
-c'est au moment de configurer que l'utilisateur en a le plus besoin. Gardez
-les courtes indications d'accueil dans les blocs `section` du `config_schema`
-du manifest ; mettez ici le pas-à-pas détaillé (captures d'écran, dépannage…).
+Gladys surveille les flux vidéo de votre propre serveur [MediaMTX](https://mediamtx.org/)
+(anciennement rtsp-simple-server) : quels flux sont en direct, combien de lecteurs, quel débit.
+Une scène peut vous prévenir quand une caméra est coupée.
 
-## Ce que vous obtenez
+Intégration non officielle, sans lien avec le projet MediaMTX.
 
-Six appareils de démonstration apparaissent après l'installation : une
-station météo (vraies données Open-Meteo), un interrupteur, une lampe
-variable, une prise connectée avec mesure de puissance, un détecteur de
-mouvement et une caméra.
+> Testé avec un vrai serveur MediaMTX 1.23.0, et la réponse d'un serveur 1.9.3, avec des flux de
+> test. **Jamais testé avec une vraie caméra.**
+
+L'intégration **ne fait que lire** : elle ne modifie rien dans MediaMTX, ne coupe aucun lecteur, et
+aucune image ne passe par Gladys. Pour voir l'image d'une caméra dans Gladys, utilisez une autre
+intégration (caméra RTSP, go2rtc, Frigate…).
+
+## Préparer MediaMTX
+
+Par défaut, l'API de MediaMTX est éteinte, et une fois allumée elle ne répond qu'à sa propre
+machine. Dans `mediamtx.yml` :
+
+1. Allumez l'API :
+
+   ```yaml
+   api: yes
+   apiAddress: :9997
+   ```
+
+2. Ajoutez un utilisateur pour Gladys **à la fin** de la liste `authInternalUsers` déjà présente
+   (gardez les autres) :
+
+   ```yaml
+   authInternalUsers:
+     # … vos utilisateurs actuels …
+     - user: gladys
+       pass: choisissez-un-mot-de-passe
+       permissions:
+         - action: api
+   ```
+
+3. Avec Docker, publiez le port `9997` du conteneur. Ne l'ouvrez pas sur Internet : la permission
+   « api » permet aussi de changer la configuration de MediaMTX et de lire les adresses de vos
+   caméras. MediaMTX n'a pas de permission « lecture seule ».
 
 ## Configuration
 
-1. Ouvrez l'onglet **Configuration** de l'intégration.
-2. Renseignez la **latitude** et la **longitude** que la station météo de
-   démonstration doit observer (Paris par défaut), et choisissez votre unité
-   de température. L'**intervalle de rafraîchissement** règle la fréquence
-   de lecture de la station météo et de la puissance de la prise : toutes
-   les 5 minutes par défaut, toutes les minutes au plus.
-3. Enregistrez : les appareils apparaissent dans l'onglet **Découverte**,
-   prêts à être ajoutés.
+- **Adresse de l'API de MediaMTX** : `http://192.168.1.20:9997`. Sans port, c'est 9997. Ce n'est pas
+  l'adresse `rtsp://` d'un flux. Un chemin est accepté (derrière un proxy inverse).
+- **Nom d'utilisateur** et **mot de passe** : ceux créés ci-dessus. Le mot de passe est gardé par
+  Gladys dans sa base, jamais réaffiché, et envoyé seulement à MediaMTX. En `http://`, il traverse
+  votre réseau local en clair.
+- **Empreinte du certificat** : seulement avec `https://` (`apiEncryption: yes`) et un certificat
+  auto-signé. Donnez l'empreinte SHA-256 affichée par
+  `openssl x509 -in server.crt -noout -fingerprint -sha256`. Ce certificat est alors le seul accepté,
+  et il est vérifié avant l'envoi du mot de passe.
+- **Rafraîchissement** : toutes les 30 secondes par défaut (de 15 à 3600).
 
-Le réglage **Préférer la connexion locale** pilote la prise de
-démonstration : elle affiche en badge le canal réellement utilisé (local ou
-cloud), avec un point orange quand elle fonctionne en mode dégradé (local
-refusé, bascule cloud).
+Enregistrez, puis ajoutez les flux qui vous intéressent depuis l'onglet **Découverte**.
 
-## Actions
+## Ce que vous obtenez
 
-- **Tester le fournisseur météo** — effectue une requête en direct vers
-  Open-Meteo et affiche la température et l'humidité actuelles sous le
-  bouton.
-- **Identifier un appareil** — choisissez un de vos appareils dans la liste
-  et il se signale (la lampe de démonstration « clignote » dans les logs).
+**Chaque flux** (un « path » de MediaMTX) :
+
+| Valeur   | Sens                                                                                    |
+| -------- | --------------------------------------------------------------------------------------- |
+| Live     | 1 : la vidéo arrive en ce moment ; 0 : non                                              |
+| Viewers  | nombre de lecteurs (Gladys n'en est pas un ; un enregistreur ou une page web en est un) |
+| Received | débit reçu de la caméra, en kb/s                                                        |
+| Sent     | débit envoyé aux lecteurs, en kb/s                                                      |
+
+**Le serveur** : flux en direct, flux hors ligne, et les totaux (lecteurs, débits) de tous ses
+chemins, ajoutés à Gladys ou non.
+
+Le débit est calculé entre deux lectures : il apparaît à la deuxième. Quand un flux démarre ou
+redémarre, l'appareil garde son débit précédent jusqu'à la lecture suivante.
+
+### Le badge de l'appareil
+
+- **local** : MediaMTX répond et le flux va bien (ou dort, s'il est à la demande) ;
+- **local avec un point orange** : MediaMTX répond, mais le flux n'a pas de vidéo ou n'est plus dans
+  MediaMTX ;
+- **injoignable** : MediaMTX lui-même ne peut pas être lu. Les valeurs affichées sont alors les
+  dernières connues, pas les actuelles.
+
+### Les flux « à la demande »
+
+Un flux réglé avec `sourceOnDemand` ou `runOnDemand` n'a de la vidéo que si quelqu'un le regarde. Sans
+lecteur, il est **en veille** : Live vaut 0, mais il n'est pas compté hors ligne et ne déclenche
+aucune scène. Gladys ne peut donc pas savoir si une caméra à la demande est en panne. Pour
+surveiller une caméra, mettez `sourceOnDemand: no`.
+
+Un flux « toujours disponible » (`alwaysAvailable`) qui joue son image « STREAM IS OFFLINE » compte
+comme hors ligne.
 
 ## Scènes
 
-L'intégration ajoute ses propres cartes à l'éditeur de scènes (Gladys 5.1
-ou plus récent), dans la catégorie **Intégrations** :
+- **Caméra ou flux coupé** : plus de vidéo sur un flux ajouté à Gladys, vue par **deux lectures de
+  suite** (30 à 60 secondes avec le réglage par défaut), ou chemin disparu de MediaMTX. Filtres : le
+  flux, la raison. Variables : `name` (nom du flux) et `reason` (`no_video` ou `removed`).
+- **Caméra ou flux de retour** : la vidéo arrive de nouveau. Variable : `name`.
 
-- **Mouvement détecté** (déclencheur) — lance la scène quand un détecteur
-  de démonstration voit bouger quelque chose. Choisissez éventuellement le
-  détecteur et ce qui a bougé (personne, animal) ; laissés vides, toute
-  détection correspond. Les actions suivantes peuvent lire ce qui a bougé
-  avec `{{triggerEvent.data.target}}`.
-- **Identifier un appareil** (action) — fait se signaler l'appareil choisi.
-  Elle indique si l'appareil a pu se signaler, pour que les actions
-  suivantes puissent en dépendre.
+À savoir :
 
-## Tableau de bord
+- une coupure plus courte que l'intervalle peut passer inaperçue ;
+- quand **MediaMTX lui-même** ne répond plus, aucune scène ne part : Gladys ne sait plus rien des
+  caméras. Une caméra coupée pendant ce temps est signalée au retour de MediaMTX, si elle l'est
+  encore ;
+- un flux déjà coupé quand vous l'ajoutez ne déclenche rien ; son arrivée, oui ;
+- si Gladys n'accepte pas l'événement, il est renvoyé à la lecture suivante, tant que l'état n'a pas
+  changé. Si sa réponse s'est perdue, la scène peut partir deux fois.
 
-Ajoutez le widget **État de la démo** à un tableau de bord : il affiche en
-direct la température de la station météo et la puissance de la prise du
-bureau, la connexion utilisée par la prise (en orange si dégradée) et la
-position observée. Son bouton **Identifier la lampe** fait se signaler la
-lampe de démonstration.
+## Widget
+
+**Flux MediaMTX** liste les flux ajoutés à Gladys, ceux qui sont coupés en premier, avec les lecteurs
+et le débit reçu (10 lignes au plus). Quand MediaMTX ne peut pas être lu, le widget le dit et ne
+montre aucun ancien état.
 
 ## Dépannage
 
-L'intégration journalise tout ce qu'elle fait : consultez les logs de
-l'intégration depuis l'interface Gladys (ou `docker logs` sur l'hôte) avec
-`LOG_LEVEL=debug` pour le détail complet.
+- **« MediaMTX demande un utilisateur »** : créez l'utilisateur ci-dessus et saisissez-le ici.
+- **« MediaMTX a refusé l'utilisateur ou le mot de passe »** : MediaMTX donne la même réponse pour un
+  mauvais mot de passe et pour un utilisateur sans la permission `api`. Le même mot de passe n'est
+  plus envoyé tant que vous n'enregistrez pas la configuration ou n'appuyez pas sur **Tester la
+  connexion**, même après un redémarrage. Si MediaMTX vérifie ses utilisateurs auprès d'un autre
+  serveur (`authMethod: http` ou `jwt`), une panne de celui-ci donne aussi ce message. Les jetons JWT
+  ne sont pas gérés.
+- **« connection refused »** : l'API est éteinte (`api: yes`), ou le port n'est pas publié.
+- **« pas l'API de contrôle »** : l'adresse mène à un autre serveur, ou à un autre port de MediaMTX
+  (8888 et 8889 sont les pages vidéo).
+- **Un flux manque dans la Découverte** : elle propose 200 flux au plus, par ordre alphabétique ; un
+  chemin réglé comme une redirection (`source: redirect`) n'est pas proposé.
+
+## Vie privée
+
+- Le nom des flux apparaît dans Gladys. Si un nom de chemin contient une clé secrète, renommez-le.
+- Pour savoir quels flux sont à la demande, l'intégration lit les réglages des chemins. MediaMTX y
+  met les adresses et mots de passe de vos caméras : ils sont écartés aussitôt, et n'apparaissent ni
+  dans les journaux, ni dans `/data`, ni dans le statut, le widget ou les scènes.
+- `/data` garde le nom des flux ajoutés, le dernier état signalé aux scènes, l'heure de la dernière
+  lecture et, après un refus, deux marques de 8 bits qui servent à reconnaître le mot de passe refusé.
+
+## Limites
+
+Un serveur MediaMTX par intégration ; 2000 chemins lus au plus. Un chemin renommé dans MediaMTX est un
+nouveau flux pour Gladys.
+
+MediaMTX et son logo appartiennent au projet MediaMTX (bluenviron). Intégration non officielle, non
+affiliée ni approuvée par ce projet.

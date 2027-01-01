@@ -1,0 +1,228 @@
+{
+  "itemCount": 7,
+  "pageCount": 1,
+  "items": [
+    {
+      "name": "always",
+      "confName": "always",
+      "available": true,
+      "availableTime": "2027-01-01T14:28:17.636517931Z",
+      "online": false,
+      "onlineTime": null,
+      "recording": false,
+      "source": null,
+      "tracks2": [
+        {
+          "codec": "H264",
+          "codecProps": {
+            "width": 1920,
+            "height": 1080,
+            "profile": "Baseline",
+            "level": "4"
+          }
+        }
+      ],
+      "readerCount": 0,
+      "inboundBytes": 2464779,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": true,
+      "readyTime": "2027-01-01T14:28:17.636517931Z",
+      "bytesReceived": 2464779,
+      "bytesSent": 0,
+      "tracks": ["H264"],
+      "readers": []
+    },
+    {
+      "name": "always-dead",
+      "confName": "always-dead",
+      "available": true,
+      "availableTime": "2027-01-01T14:28:17.63652635Z",
+      "online": false,
+      "onlineTime": null,
+      "recording": false,
+      "source": {
+        "type": "rtspSource",
+        "id": ""
+      },
+      "tracks2": [
+        {
+          "codec": "H264",
+          "codecProps": {
+            "width": 1920,
+            "height": 1080,
+            "profile": "Baseline",
+            "level": "4"
+          }
+        }
+      ],
+      "readerCount": 0,
+      "inboundBytes": 2464779,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": true,
+      "readyTime": "2027-01-01T14:28:17.63652635Z",
+      "bytesReceived": 2464779,
+      "bytesSent": 0,
+      "tracks": ["H264"],
+      "readers": []
+    },
+    {
+      "name": "always-relay",
+      "confName": "always-relay",
+      "available": true,
+      "availableTime": "2027-01-01T14:28:17.636398143Z",
+      "online": true,
+      "onlineTime": "2027-01-01T14:28:53.301839694Z",
+      "recording": false,
+      "source": {
+        "type": "rtspSource",
+        "id": ""
+      },
+      "tracks2": [
+        {
+          "codec": "H264",
+          "codecProps": {
+            "width": 320,
+            "height": 240,
+            "profile": "Baseline",
+            "level": "1.3"
+          }
+        }
+      ],
+      "readerCount": 0,
+      "inboundBytes": 4317689,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": true,
+      "readyTime": "2027-01-01T14:28:17.636398143Z",
+      "bytesReceived": 4317689,
+      "bytesSent": 0,
+      "tracks": ["H264"],
+      "readers": []
+    },
+    {
+      "name": "dead-camera",
+      "confName": "dead-camera",
+      "available": false,
+      "availableTime": null,
+      "online": true,
+      "onlineTime": "0001-01-01T00:00:00Z",
+      "recording": false,
+      "source": {
+        "type": "rtspSource",
+        "id": ""
+      },
+      "tracks2": [],
+      "readerCount": 0,
+      "inboundBytes": 0,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": false,
+      "readyTime": null,
+      "bytesReceived": 0,
+      "bytesSent": 0,
+      "tracks": [],
+      "readers": []
+    },
+    {
+      "name": "on-demand",
+      "confName": "on-demand",
+      "available": false,
+      "availableTime": null,
+      "online": true,
+      "onlineTime": "0001-01-01T00:00:00Z",
+      "recording": false,
+      "source": {
+        "type": "rtspSource",
+        "id": ""
+      },
+      "tracks2": [],
+      "readerCount": 0,
+      "inboundBytes": 0,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": false,
+      "readyTime": null,
+      "bytesReceived": 0,
+      "bytesSent": 0,
+      "tracks": [],
+      "readers": []
+    },
+    {
+      "name": "pattern",
+      "confName": "pattern",
+      "available": true,
+      "availableTime": "2027-01-01T14:28:48.349049313Z",
+      "online": true,
+      "onlineTime": "2027-01-01T14:28:48.349052758Z",
+      "recording": false,
+      "source": {
+        "type": "rtspSession",
+        "id": "54c9bd20-c73f-4da5-b2da-374f36440f2a"
+      },
+      "tracks2": [
+        {
+          "codec": "H264",
+          "codecProps": {
+            "width": 320,
+            "height": 240,
+            "profile": "Baseline",
+            "level": "1.3"
+          }
+        }
+      ],
+      "readerCount": 3,
+      "inboundBytes": 3484128,
+      "outboundBytes": 10041074,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": true,
+      "readyTime": "2027-01-01T14:28:48.349049313Z",
+      "bytesReceived": 3484128,
+      "bytesSent": 10041074,
+      "tracks": ["H264"],
+      "readers": [
+        {
+          "type": "rtspSession",
+          "id": "554f47dc-f17c-4ecc-946f-6f8688439599"
+        },
+        {
+          "type": "rtspSession",
+          "id": "cd10c02f-0f11-4779-8123-14c07c3e757c"
+        },
+        {
+          "type": "rtspSession",
+          "id": "f50ef252-f3a8-4762-925c-7ec24404ec8c"
+        }
+      ]
+    },
+    {
+      "name": "waiting-publisher",
+      "confName": "waiting-publisher",
+      "available": false,
+      "availableTime": null,
+      "online": false,
+      "onlineTime": null,
+      "recording": false,
+      "source": null,
+      "tracks2": [],
+      "readerCount": 0,
+      "inboundBytes": 0,
+      "outboundBytes": 0,
+      "inboundFramesInError": 0,
+      "forwardDestCount": 0,
+      "ready": false,
+      "readyTime": null,
+      "bytesReceived": 0,
+      "bytesSent": 0,
+      "tracks": [],
+      "readers": []
+    }
+  ]
+}

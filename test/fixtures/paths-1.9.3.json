@@ -1,0 +1,28 @@
+{
+  "itemCount": 2,
+  "pageCount": 1,
+  "items": [
+    {
+      "name": "dead",
+      "confName": "dead",
+      "source": { "type": "rtspSource", "id": "" },
+      "ready": false,
+      "readyTime": null,
+      "tracks": [],
+      "bytesReceived": 0,
+      "bytesSent": 0,
+      "readers": []
+    },
+    {
+      "name": "pattern",
+      "confName": "pattern",
+      "source": { "type": "rtspSession", "id": "51ed19d7-ef52-4462-95ac-7bfca26c3434" },
+      "ready": true,
+      "readyTime": "2027-01-01T14:28:55.344973888Z",
+      "tracks": ["H264"],
+      "bytesReceived": 78908,
+      "bytesSent": 0,
+      "readers": []
+    }
+  ]
+}
