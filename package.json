@@ -1,6 +1,6 @@
 {
   "name": "gladys-mediamtx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Gladys Assistant external integration for MediaMTX: the video streams of your server, live or cut, viewers and bitrate (read only). Unofficial, not affiliated with the MediaMTX project.",
   "type": "module",

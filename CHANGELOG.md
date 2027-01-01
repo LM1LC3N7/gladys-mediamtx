@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.1] - 2027-01-01
+
 ### Added
 
 - One device per stream of a MediaMTX server: live or not, viewers, bitrate received and sent; one
@@ -23,4 +25,5 @@ the notes of the version's GitHub Release.
 - Basic authentication, https with the fingerprint of a self-signed certificate, "Test the
   connection" button; documentation in English and French.
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-mediamtx/commits/main
+[Unreleased]: https://github.com/LM1LC3N7/gladys-mediamtx/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/LM1LC3N7/gladys-mediamtx/releases/tag/v0.1.1
